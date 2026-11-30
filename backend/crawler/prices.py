@@ -12,6 +12,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 import psycopg
+from psycopg.rows import tuple_row
 
 from crawler import twse_client
 
@@ -101,7 +102,9 @@ def import_daily_prices(conn: psycopg.Connection, d: date) -> int:
         return 0
 
     with conn.transaction():
-        with conn.cursor() as cur:
+        # Explicit tuple rows: callers may pass a dict_row connection (app.db /
+        # the 15:00 job) or a default one (scripts), and r[0] must work for both.
+        with conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("SELECT security_id FROM security")
             known = {r[0] for r in cur.fetchall()}
             rows = [r for r in rows if r["security_id"] in known]

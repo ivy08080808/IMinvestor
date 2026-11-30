@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 import psycopg
+from psycopg.rows import tuple_row
 
 from app.constants import CATEGORY_BOND_ETF, CATEGORY_ETF, CATEGORY_STOCK
 from crawler import twse_client
@@ -70,7 +71,9 @@ def sync_securities(conn: psycopg.Connection) -> int:
     — never overwrite ``status`` or ``category_id`` an Admin has changed.
     """
     new_rows = 0
-    with conn.cursor() as cur:
+    # Explicit tuple rows: works whether the caller's connection uses dict_row
+    # (app.db / scheduler) or the default tuple rows (scripts).
+    with conn.cursor(row_factory=tuple_row) as cur:
         for row in fetch_isin_list():
             category_id = classify(row["security_id"], row["cfi_code"])
             if category_id is None:
