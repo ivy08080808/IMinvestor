@@ -34,12 +34,13 @@
 `UNAUTHENTICATED` `FORBIDDEN` `BAD_CREDENTIALS` `USER_EXISTS` `NOT_FOUND` `NOT_IMPLEMENTED`
 `SETTLING` `CALENDAR_MISSING` `ACCOUNT_FROZEN` `SECURITY_DISABLED` `NO_PRICE` `PRICE_OUT_OF_RANGE`
 `INSUFFICIENT_CASH` `INSUFFICIENT_SHARES` `NOT_CANCELLABLE` `DUPLICATE` `HAS_PENDING_ORDERS`
+`INVALID_STATUS` `PAST_DATE` `INVALID_CATEGORY` `CALENDAR_CHANGED`
 
 ---
 
 ## 端點總表
 
-圖例：✅ 框架已實作　🚧 stub（回 501，等負責模組完成）
+圖例：✅ 已實作　🚧 stub（回 501，等負責模組完成）
 
 ### Auth（公開／任何登入者）
 
@@ -76,36 +77,36 @@
 
 | 方法 | 路徑 | Request | Response | 狀態 |
 |---|---|---|---|---|
-| GET | `/api/watchlist` | — | `QuoteOut[]` | 🚧 |
-| POST | `/api/watchlist` | `{"security_id": "2330"}` | `OkOut` 201 | 🚧 |
-| DELETE | `/api/watchlist/{id}` | — | `OkOut` | 🚧 |
+| GET | `/api/watchlist` | — | `QuoteOut[]` | ✅ |
+| POST | `/api/watchlist` | `{"security_id": "2330"}` | `OkOut` 201 | ✅ |
+| DELETE | `/api/watchlist/{id}` | — | `OkOut` | ✅ |
 
 ### 交易（User）— 模組 B（委託）、模組 C（帳務）
 
 | 方法 | 路徑 | 說明 | Request | Response | 狀態 |
 |---|---|---|---|---|---|
-| POST | `/api/orders` | 限價下單 | `OrderCreateIn` | `OrderOut` 201 | 🚧 B |
-| POST | `/api/orders/{order_id}/cancel` | 取消待成交委託 | — | `OrderOut` | 🚧 B |
-| GET | `/api/orders?status=` | 我的委託 | — | `OrderOut[]` | 🚧 B |
-| GET | `/api/trades` | 我的成交（含費用、收付金額） | — | `TradeOut[]` | 🚧 C |
+| POST | `/api/orders` | 限價下單 | `OrderCreateIn` | `OrderOut` 201 | ✅ |
+| POST | `/api/orders/{order_id}/cancel` | 取消待成交委託 | — | `OrderOut` | ✅ |
+| GET | `/api/orders?status=` | 我的委託 | — | `OrderOut[]` | ✅ |
+| GET | `/api/trades` | 我的成交（含費用、收付金額） | — | `TradeOut[]` | ✅ |
 | GET | `/api/account` | 可用／凍結現金、帳戶狀態 | — | `AccountOut` | ✅ |
-| GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | 🚧 C |
+| GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | ✅ |
 
 ### Admin — 模組 C
 
 | 方法 | 路徑 | 說明 | 狀態 |
 |---|---|---|---|
-| GET | `/api/admin/securities?q=` | 全部證券（含停用） | 🚧 |
-| POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | 🚧 |
-| PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | 🚧 |
-| GET | `/api/admin/calendar?from=&to=` | 交易日曆 | 🚧 |
-| PUT | `/api/admin/calendar` | 登錄休市日 `CalendarDayIn` | 🚧 |
-| GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | 🚧 |
-| PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | 🚧 |
-| GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | 🚧 |
-| GET | `/api/admin/users/{id}/orders` | 任一使用者委託（共用 B 的 service） | 🚧 |
-| GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | 🚧 |
-| GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | 🚧 |
+| GET | `/api/admin/securities?q=` | 全部證券（含停用） | ✅ |
+| POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | ✅ |
+| PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | ✅ |
+| GET | `/api/admin/calendar?from=&to=` | 交易日曆 | ✅ |
+| PUT | `/api/admin/calendar` | 登錄休市日 `CalendarDayIn` | ✅ |
+| GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | ✅ |
+| PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | ✅ |
+| GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | ✅ |
+| GET | `/api/admin/users/{id}/orders` | 任一使用者委託（共用 B 的 service） | ✅ |
+| GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | ✅ |
+| GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | ✅ |
 | GET | `/api/admin/settlement-runs` | 每日 15:00 自動結算紀錄（唯讀） | ✅ |
 
 > 沒有「刪除使用者」與「手動匯入／結算」端點，這是刻意的設計（計畫書 v2、v3）。

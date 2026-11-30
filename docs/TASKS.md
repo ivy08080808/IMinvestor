@@ -23,23 +23,25 @@
 
 完成標準：`python -m scripts.backfill` 跑完、行情頁能查到 2330 的歷史行情，開盤價與昨收都正確。
 
-## 模組 B：交易核心　負責人：＿＿＿
+## 模組 B：交易核心（實作完成）　負責人：＿＿＿
 
 | 檔案 | 函式 | 說明 |
 |---|---|---|
 | `app/services/order_service.py` | `place_order`, `cancel_order`, `list_orders` | 凍結資金／股數、鎖順序 |
 | `app/services/settlement.py` | `settle_day` | 每筆獨立交易；買 `P > Low`、賣 `P < High` |
-| `tests/test_orders.py`（新增） | — | 費用、凍結、取消 vs 結算、兩執行緒同時賣超過持股 |
+| `tests/test_orders.py` | — | 委託驗證、凍結、結算及單筆失敗回復 |
+| `tests/test_concurrency.py` | — | 多連線超額下單、取消與結算競爭、管理操作競爭 |
 
 完成標準：下單 → 15:00 自動結算 → 成交／失效正確；併行測試通過。
 
-## 模組 C：帳務與管理　負責人：＿＿＿
+## 模組 C：帳務與管理（實作完成）　負責人：＿＿＿
 
 | 檔案 | 函式 | 說明 |
 |---|---|---|
 | `app/services/portfolio_service.py` | `get_portfolio`, `list_trades` | 未實現損益、報酬率、今日損益、總資產；費用用 `app.fees` 重算 |
 | `app/services/watchlist_service.py` | `list_watchlist`, `add`, `remove` | 行情呼叫 A 的 `get_quotes` |
 | `app/services/admin_service.py` | 證券、日曆、使用者凍結、全站統計 | 不提供刪除使用者 |
+| `tests/test_portfolio_admin.py` | — | 庫存與損益、成交明細、自選股、後台操作與統計 |
 
 完成標準：前端「庫存」「成交／資金」「自選股」與 Admin 各頁不再出現 🚧。
 
