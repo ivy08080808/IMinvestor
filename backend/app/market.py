@@ -35,8 +35,8 @@ from app import clock
 from app.constants import (
     MARKET_CLOSE,
     MARKET_OPEN,
+    ORDER_PENDING,
     RUN_DONE,
-    RUN_FAILED,
     SETTLEMENT_TIME,
 )
 from app.errors import AppError
@@ -101,12 +101,36 @@ def next_trading_day(conn: psycopg.Connection, d: date) -> date:
     return row["d"]
 
 
-def settlement_finished(conn: psycopg.Connection, d: date) -> bool:
-    """Return whether the automatic 15:00 job for ``d`` has finished (done or failed)."""
+def latest_due_trade_date(conn: psycopg.Connection, t: datetime) -> Optional[date]:
+    """Return the most recent trading day whose settlement cutoff has passed."""
+    today = t.date()
+    if t.time() >= SETTLEMENT_TIME and is_trading_day(conn, today):
+        return today
     row = conn.execute(
-        "SELECT status FROM settlement_run WHERE trade_date = %s", (d,)
+        "SELECT MAX(calendar_date) AS d FROM trading_calendar WHERE is_trading_day AND calendar_date < %s",
+        (today,),
     ).fetchone()
-    return row is not None and row["status"] in (RUN_DONE, RUN_FAILED)
+    return row["d"]
+
+
+def _settlement_ready(conn: psycopg.Connection, d: date, *, allow_backfill: bool) -> bool:
+    row = conn.execute(
+        """
+        SELECT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(d)s)
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE belong_date = %(d)s AND status = %(pending)s)
+           AND COALESCE(
+               (SELECT status = %(done)s FROM settlement_run WHERE trade_date = %(d)s),
+               %(allow_backfill)s
+           ) AS ready
+        """,
+        {"d": d, "done": RUN_DONE, "pending": ORDER_PENDING, "allow_backfill": allow_backfill},
+    ).fetchone()
+    return row["ready"]
+
+
+def settlement_finished(conn: psycopg.Connection, d: date) -> bool:
+    """Return whether the 15:00 job completed with prices and no pending orders."""
+    return _settlement_ready(conn, d, allow_backfill=False)
 
 
 def latest_price_date(conn: psycopg.Connection) -> Optional[date]:
@@ -183,7 +207,11 @@ def order_belong_date(conn: psycopg.Connection, t: datetime) -> date:
     """
     phase = phase_at(conn, t)
     if phase == SETTLING:
-        raise AppError("SETTLING", "盤後結算中，請待結算完成後再下單。", status_code=409)
+        raise AppError("SETTLING", "請待今日行情匯入及結算完成後再下單。", status_code=409)
+    if phase != SETTLED:
+        previous = latest_due_trade_date(conn, t)
+        if previous is not None and not _settlement_ready(conn, previous, allow_backfill=True):
+            raise AppError("SETTLING", f"{previous} 的行情或結算尚未完成，暫停下單。", status_code=409)
     if phase in (PRE_OPEN, OPEN, CLOSED):
         return t.date()
     return next_trading_day(conn, t.date())
@@ -201,7 +229,7 @@ def market_status(conn: psycopg.Connection, t: Optional[datetime] = None) -> Mar
     except AppError as exc:
         message = exc.message
     if phase == SETTLING:
-        message = "今日 15:00 自動結算進行中，暫停下單。"
+        message = "今日行情匯入及結算尚未完成，暫停下單。"
     return MarketStatus(
         now=t,
         today=t.date(),

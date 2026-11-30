@@ -17,7 +17,7 @@ from app.services import OWNER_B
 
 @dataclass(frozen=True)
 class SettleResult:
-    """Counts written into SETTLEMENT_RUN."""
+    """Counts for the orders handled by this attempt."""
 
     filled: int
     expired: int
