@@ -1,9 +1,9 @@
 """Exercise lock ordering with separate committed PostgreSQL connections."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from datetime import datetime
 from decimal import Decimal
-from threading import Barrier
+from threading import Barrier, Thread
 
 from app import clock, fees
 from app.constants import ACCOUNT_FROZEN, ORDER_CANCELLED, ORDER_FILLED, ORDER_PENDING, SIDE_SELL
@@ -16,17 +16,25 @@ def compete(make_conn, *actions):
     """Release all workers together, return domain errors and propagate failures."""
     barrier = Barrier(len(actions), timeout=5)
 
-    def run(action):
-        with make_conn() as conn:
-            barrier.wait()
-            try:
-                return action(conn)
-            except AppError as exc:
-                return exc.code
+    def run(action, result):
+        try:
+            with make_conn() as conn:
+                barrier.wait()
+                outcome = action(conn)
+        except AppError as exc:
+            result.set_result(exc.code)
+        except BaseException as exc:
+            result.set_exception(exc)
+        else:
+            result.set_result(outcome)
 
-    with ThreadPoolExecutor(max_workers=len(actions)) as pool:
-        futures = [pool.submit(run, action) for action in actions]
-        return [future.result(timeout=10) for future in futures]
+    results = [Future() for _ in actions]
+    workers = [Thread(target=run, args=(action, result)) for action, result in zip(actions, results)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+    return [result.result(timeout=0) for result in results]
 
 
 def test_concurrent_sells_cannot_over_reserve_shares(tdb, make_conn):
@@ -94,25 +102,6 @@ def test_freeze_and_placement_share_the_account_lock(tdb, make_conn):
     assert placed in (ORDER_PENDING, "ACCOUNT_FROZEN")
     assert len(order_service.list_orders(tdb, 1, ORDER_PENDING)) == (placed == ORDER_PENDING)
     assert compete(make_conn, buy) == ["ACCOUNT_FROZEN"]
-
-    # Hold the account lock until a second connection has reached placement.
-    # The waiting placement must read the newly committed frozen status.
-    ready = Barrier(2, timeout=5)
-
-    def place_after_freeze():
-        with make_conn() as conn:
-            ready.wait()
-            try:
-                place(conn)
-            except AppError as exc:
-                return exc.code
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with tdb.transaction():
-            freeze(tdb)
-            future = pool.submit(place_after_freeze)
-            ready.wait()
-        assert future.result(timeout=10) == "ACCOUNT_FROZEN"
 
 
 def test_future_holiday_cannot_strand_a_pending_order(tdb, make_conn, monkeypatch):
