@@ -168,7 +168,13 @@ export const OrdersPage = {
     const error = ref(null);
     async function cancel(o) {
       error.value = null;
-      try { await api.cancelOrder(o.order_id); list.reload(); } catch (e) { error.value = e; list.reload(); }
+      try {
+        await api.cancelOrder(o.order_id);
+        market.refreshRequest += 1;
+      } catch (e) {
+        error.value = e;
+      }
+      list.reload();
     }
     watch(status, () => list.reload());
     watch(() => market.tick, () => list.reload());   // see settlement results / other window

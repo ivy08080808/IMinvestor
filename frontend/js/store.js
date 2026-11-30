@@ -27,4 +27,4 @@ export const auth = reactive({
 });
 
 // Updated by the status bar every POLL_MS; pages may read it (e.g. order panel).
-export const market = reactive({ status: null, account: null, tick: 0 });
+export const market = reactive({ status: null, account: null, tick: 0, refreshRequest: 0 });
