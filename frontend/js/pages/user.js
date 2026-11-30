@@ -191,7 +191,11 @@ export const OrdersPage = {
 
 export const TradesPage = {
   components: { ErrorBox },
-  setup() { return { list: useLoader(() => api.trades()), ...fmt }; },
+  setup() {
+    const list = useLoader(() => api.trades());
+    watch(() => market.tick, () => list.reload());
+    return { list, ...fmt };
+  },
   template: `
     <div><h2>成交紀錄／資金明細</h2>
       <ErrorBox :error="list.error.value" />
