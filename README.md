@@ -69,7 +69,7 @@ cd backend && .venv/bin/uvicorn app.main:app --port 8000
 ```
 
 - `init_db` 會**重建所有資料表**並建立預設 Admin（帳密見 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）。
-- `backfill` 只在安裝時執行一次；之後每天的行情由 15:00 自動排程取得。
+- `backfill` 只在安裝時執行一次。之後排程於每個交易日 15:00 開始匯入，啟動時及每 5 分鐘補跑漏掉或失敗的日期。當日已有行情時，重試會沿用資料庫中的行情。
 - API 文件：<http://localhost:8000/docs>
 
 ### 4. 前端
@@ -105,3 +105,5 @@ cd backend && .venv/bin/python -m pytest
 | 15:00 起至結算完成 | 結算中 | 暫停下單 |
 | 結算完成後 | 盤後 | 下一交易日 |
 | 非交易日 | 休市 | 下一交易日 |
+
+最近到期的交易日若仍缺少行情或尚未完成結算，會暫停下單，直到排程補跑成功。

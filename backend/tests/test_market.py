@@ -10,6 +10,7 @@ import pytest
 from app import market
 from app.errors import AppError
 
+WED = date(2031, 1, 1)
 THU = date(2031, 1, 2)   # far-future dates so real data never collides
 FRI = date(2031, 1, 3)
 SAT = date(2031, 1, 4)
@@ -19,9 +20,18 @@ MON = date(2031, 1, 6)
 
 @pytest.fixture
 def cal(conn: psycopg.Connection) -> psycopg.Connection:
-    for d, trading in [(THU, True), (FRI, True), (SAT, False), (SUN, False), (MON, True)]:
+    for d, trading in [(WED, True), (THU, True), (FRI, True), (SAT, False), (SUN, False), (MON, True)]:
         conn.execute(
             "INSERT INTO trading_calendar VALUES (%s, %s) ON CONFLICT DO NOTHING", (d, trading)
+        )
+    conn.execute("INSERT INTO security (security_id, security_name, category_id) VALUES ('TSTMARKET', '測試股', 1)")
+    for d in (WED, FRI):
+        conn.execute(
+            """
+            INSERT INTO daily_price (security_id, trade_date, open_price, high_price, low_price, close_price, volume)
+            VALUES ('TSTMARKET', %s, 100, 100, 100, 100, 1000)
+            """,
+            (d,),
         )
     return conn
 

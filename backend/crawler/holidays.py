@@ -12,11 +12,12 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date
 from urllib.request import Request, urlopen
-from zoneinfo import ZoneInfo
 
 import psycopg
+
+from app import clock
 
 HOLIDAY_URL = "https://www.twse.com.tw/rwd/zh/holidaySchedule/holidaySchedule?response=json"
 
@@ -34,10 +35,6 @@ def ensure_weekdays(conn: psycopg.Connection, start: date, end: date) -> int:
             (start, end),
         )
         return cur.rowcount
-
-
-def _today_taipei() -> date:
-    return datetime.now(ZoneInfo("Asia/Taipei")).date()
 
 
 def _fetch_holiday_rows() -> list:
@@ -64,12 +61,13 @@ def sync_holidays(conn: psycopg.Connection) -> int:
             is_trading = False
         parsed.append((d, is_trading))
 
-    year = min(d for d, _ in parsed).year
-    ensure_weekdays(conn, date(year, 1, 1), date(year, 12, 31))
-
-    today = _today_taipei()
+    today = clock.today()
+    first_year = min(d for d, _ in parsed).year
+    last_year = max(d for d, _ in parsed).year
+    start = min(today, date(first_year, 1, 1))
     changed = 0
-    with conn.cursor() as cur:
+    with conn.transaction(), conn.cursor() as cur:
+        ensure_weekdays(conn, start, date(last_year, 12, 31))
         for d, is_trading in parsed:
             if d <= today:
                 continue

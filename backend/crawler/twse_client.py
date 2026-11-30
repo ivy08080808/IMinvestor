@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import requests
 
@@ -57,17 +57,29 @@ def get(url: str, params: Optional[Dict[str, Any]] = None, timeout: float = 30.0
     raise RuntimeError("unreachable")
 
 
-def get_json_cached(url: str, params: Dict[str, Any], cache_key: str, use_cache: bool = True) -> Dict[str, Any]:
+def get_json_cached(
+    url: str,
+    params: Dict[str, Any],
+    cache_key: str,
+    use_cache: bool = True,
+    *,
+    cache_if: Callable[[Dict[str, Any]], bool],
+) -> Dict[str, Any]:
     """Return JSON from ``data/raw/<cache_key>.json`` or fetch and store it.
 
-    Only responses with ``stat == "OK"`` are cached, so a "no data yet"
-    answer is fetched again next time.
+    Validate both cached and fresh responses so a bad payload cannot prevent retries.
     """
     path = CACHE_DIR / f"{cache_key}.json"
-    if use_cache and path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
+    if use_cache:
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            pass
+        else:
+            if cache_if(cached):
+                return cached
     payload = get(url, params).json()
-    if str(payload.get("stat", "")).upper() == "OK":
+    if cache_if(payload):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return payload

@@ -89,7 +89,11 @@ export const OrderPanel = {
       } catch (e) { ruleErr.value = e; }
     }
     onMounted(loadRule);
-    watch(() => market.status && market.status.phase, loadRule);   // phase change -> new belong date
+    watch([
+      () => market.status?.phase,
+      () => market.status?.can_place_order,
+      () => market.status?.order_belong_date,
+    ], loadRule);
 
     const estimate = computed(() => {
       if (!px.value || !qty.value || side.value !== SIDE.BUY) return null;
