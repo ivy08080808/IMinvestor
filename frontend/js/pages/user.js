@@ -12,33 +12,57 @@ const fmt = { money, price, pct, signed, trendClass, dt };
 export const LoginPage = {
   components: { ErrorBox },
   setup() {
+    const emptyForm = () => ({ user_name: '', email: '', password: '' });
     const mode = ref('login');
-    const form = ref({ user_name: '', email: '', password: '' });
+    const form = ref(emptyForm());
     const error = ref(null);
-    async function submit() {
+    const message = ref('');
+    const submitting = ref(false);
+
+    function switchMode(nextMode) {
+      if (mode.value === nextMode) return;
+      mode.value = nextMode;
+      form.value = emptyForm();
       error.value = null;
+      message.value = '';
+    }
+
+    async function submit() {
+      if (submitting.value) return;
+      submitting.value = true;
+      error.value = null;
+      message.value = '';
       try {
-        const res = mode.value === 'login'
-          ? await api.login({ user_name: form.value.user_name, password: form.value.password })
-          : await api.register(form.value);
+        if (mode.value === 'register') {
+          await api.register(form.value);
+          switchMode('login');
+          message.value = '註冊成功，請登入。';
+          return;
+        }
+        const res = await api.login({ user_name: form.value.user_name, password: form.value.password });
         auth.login(res);
         location.hash = res.user.role === 'Admin' ? '#/admin/securities' : '#/market';
-      } catch (e) { error.value = e; }
+      } catch (e) {
+        error.value = e;
+      } finally {
+        submitting.value = false;
+      }
     }
-    return { mode, form, error, submit };
+    return { mode, form, error, message, submitting, switchMode, submit };
   },
   template: `
     <div class="card narrow">
       <div class="tabs">
-        <button :class="{active: mode==='login'}" @click="mode='login'">登入</button>
-        <button :class="{active: mode==='register'}" @click="mode='register'">註冊</button>
+        <button :class="{active: mode==='login'}" :disabled="submitting" @click="switchMode('login')">登入</button>
+        <button :class="{active: mode==='register'}" :disabled="submitting" @click="switchMode('register')">註冊</button>
       </div>
-      <form @submit.prevent="submit" class="stack">
-        <label>使用者名稱 <input v-model="form.user_name" required maxlength="20"></label>
-        <label v-if="mode==='register'">信箱 <input v-model="form.email" type="email" required maxlength="50"></label>
-        <label>密碼 <input v-model="form.password" type="password" required minlength="6"></label>
-        <button type="submit">{{ mode==='login' ? '登入' : '註冊並取得 1,000,000 元虛擬資金' }}</button>
+      <form :key="mode" @submit.prevent="submit" class="stack">
+        <label>使用者名稱 <input v-model="form.user_name" autocomplete="username" required maxlength="20"></label>
+        <label v-if="mode==='register'">信箱 <input v-model="form.email" type="email" autocomplete="email" required maxlength="50"></label>
+        <label>密碼 <input v-model="form.password" type="password" :autocomplete="mode==='login' ? 'current-password' : 'new-password'" required minlength="6"></label>
+        <button type="submit" :disabled="submitting">{{ mode==='login' ? '登入' : '註冊並取得 1,000,000 元虛擬資金' }}</button>
       </form>
+      <p v-if="message" class="ok" role="status">{{ message }}</p>
       <ErrorBox :error="error" />
     </div>`,
 };
@@ -72,26 +96,30 @@ export const MarketPage = {
   components: { ErrorBox, QuoteTable },
   setup() {
     const q = ref('');
-    const rows = ref([]);
-    const error = ref(null);
-    async function search() {
-      error.value = null;
-      try {
-        const secs = await api.searchSecurities(q.value);
-        rows.value = secs.length ? await api.quotes(secs.map(s => s.security_id)) : [];
-      } catch (e) { error.value = e; }
+    const activeQuery = ref('');
+    const { data: rows, error, loading, reload } = useLoader(async (query = '') => {
+      if (!query) return api.topVolume();
+      const secs = await api.searchSecurities(query);
+      return secs.length ? api.quotes(secs.map(s => s.security_id)) : [];
+    });
+    function search() {
+      if (loading.value) return;
+      activeQuery.value = q.value.trim();
+      return reload(activeQuery.value);
     }
-    return { q, rows, error, search };
+    return { q, activeQuery, rows, error, loading, search };
   },
   template: `
     <div>
       <h2>行情查詢</h2>
       <form class="form-row" @submit.prevent="search">
         <input v-model="q" placeholder="輸入代號或名稱，例如 2330、台積、0050">
-        <button type="submit">搜尋</button>
+        <button type="submit" :disabled="loading">搜尋</button>
       </form>
+      <h3>{{ activeQuery ? '搜尋結果' : '成交量前 10 名' }}</h3>
       <ErrorBox :error="error" />
-      <QuoteTable :rows="rows" />
+      <p v-if="loading" class="muted" role="status">載入行情中…</p>
+      <QuoteTable v-else-if="!error" :rows="rows" />
       <p class="muted">顯示最新一個交易日的行情（含當日開盤價）；漲跌以昨收（參考價）為基準。行情於每個交易日 15:00 自動更新。</p>
     </div>`,
 };

@@ -40,7 +40,7 @@ def register(conn: psycopg.Connection, user_name: str, email: str, password: str
             )
     except pg_errors.UniqueViolation:
         raise AppError("USER_EXISTS", "使用者名稱或信箱已被使用。", status_code=409)
-    return _token_response(user)
+    return user
 
 
 def login(conn: psycopg.Connection, user_name: str, password: str) -> Dict[str, Any]:

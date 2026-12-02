@@ -13,9 +13,9 @@ from app.services import auth_service, behavior_log
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
-@router.post("/register", response_model=TokenOut, status_code=201)
+@router.post("/register", response_model=UserOut, status_code=201)
 def register(body: RegisterIn, conn: psycopg.Connection = Depends(get_conn)) -> dict:
-    """Create a User with a 1,000,000 NTD account and log them in."""
+    """Create a User with a 1,000,000 NTD account. Login issues the access token."""
     return auth_service.register(conn, body.user_name, body.email, body.password)
 
 

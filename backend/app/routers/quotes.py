@@ -42,6 +42,15 @@ def quotes(
     return quote_service.get_quotes(conn, id_list)
 
 
+@router.get("/top-volume", response_model=List[QuoteOut])
+def top_volume(
+    _: CurrentUser = Depends(current_user),
+    conn: psycopg.Connection = Depends(get_conn),
+) -> list:
+    """Top ten active securities by trading volume on the latest imported date."""
+    return quote_service.get_top_volume_quotes(conn)
+
+
 @router.get("/{security_id}/quote", response_model=QuoteOut)
 def quote(
     security_id: str,

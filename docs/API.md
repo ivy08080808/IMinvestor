@@ -46,7 +46,7 @@
 
 | 方法 | 路徑 | 說明 | Request | Response | 狀態 |
 |---|---|---|---|---|---|
-| POST | `/api/auth/register` | 註冊 User 並配發 1,000,000 元 | `RegisterIn` | `TokenOut` 201 | ✅ |
+| POST | `/api/auth/register` | 建立 User 並配發 1,000,000 元，完成後可登入 | `RegisterIn` | `UserOut` 201 | ✅ |
 | POST | `/api/auth/login` | 登入（寫一筆 login 行為紀錄） | `LoginIn` | `TokenOut` | ✅ |
 | GET | `/api/auth/me` | 目前使用者 | — | `UserOut` | ✅ |
 | POST | `/api/auth/password` | 修改密碼 | `ChangePasswordIn` | `OkOut` | ✅ |
@@ -66,6 +66,7 @@
 |---|---|---|---|---|
 | GET | `/api/securities?q=&limit=` | 搜尋啟用中的證券（寫 search 行為紀錄） | `SecurityOut[]` | 🚧 |
 | GET | `/api/securities/quotes?ids=2330,0050` | 多檔最新行情 | `QuoteOut[]` | 🚧 |
+| GET | `/api/securities/top-volume` | 最新匯入交易日的成交股數前 10 名（啟用證券） | `QuoteOut[]` | ✅ |
 | GET | `/api/securities/{id}/quote` | 單檔最新行情（寫 view_security 行為紀錄） | `QuoteOut` | 🚧 |
 | GET | `/api/securities/{id}/history?from=&to=` | 歷史行情，新到舊，預設 90 天 | `PriceBarOut[]` | 🚧 |
 | GET | `/api/securities/{id}/order-rule` | 歸屬日、參考價、±10% 區間 | `OrderRuleOut` | ✅ |
