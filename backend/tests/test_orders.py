@@ -2,16 +2,18 @@
 
 from datetime import date, datetime
 from decimal import Decimal as D
+from pathlib import Path
 
 import psycopg
 import pytest
 
 from app import clock, fees
 from app.constants import (
-    ACCOUNT_FROZEN, ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING,
-    RUN_DONE, SECURITY_DISABLED, SIDE_BUY, SIDE_SELL,
+    ACCOUNT_ACTIVE, ACCOUNT_FROZEN, ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING,
+    RUN_DONE, SECURITY_DISABLED, SIDE_BUY, SIDE_SELL, OrderExpiryReason,
 )
 from app.errors import AppError
+from app.schemas import OrderOut
 from app.services import admin_service, order_service, portfolio_service, settlement
 
 FRI = date(2031, 1, 3)
@@ -49,6 +51,7 @@ def test_buy_reserves_cash_and_lists_order(tdb):
     account = portfolio_service.get_account(tdb, 1)
     assert (account["available_cash"], account["frozen_cash"]) == (D("1000000") - need, need)
     assert (order["belong_date"], order["status"]) == (FRI, ORDER_PENDING)
+    assert order["expiry_reason"] is None
     assert order_service.list_orders(tdb, None) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING, offset=1) == []
@@ -77,7 +80,9 @@ def test_frozen_account_can_cancel(tdb):
     oid = place(tdb)["order_id"]
     admin_service.set_account_status(tdb, 1, ACCOUNT_FROZEN)
     rejected("ACCOUNT_FROZEN", place, tdb)
-    assert order_service.cancel_order(tdb, 1, oid)["status"] == ORDER_CANCELLED
+    cancelled = order_service.cancel_order(tdb, 1, oid)
+    assert cancelled["status"] == ORDER_CANCELLED
+    assert cancelled["expiry_reason"] is None
     assert portfolio_service.get_account(tdb, 1)["available_cash"] == D("1000000")
 
 
@@ -120,6 +125,7 @@ def test_buy_fill_strict_boundary_and_moving_average(tdb):
     assert [(r["order_id"], r["status"]) for r in rows] == [
         (equal["order_id"], ORDER_EXPIRED), (higher["order_id"], ORDER_FILLED),
     ]
+    assert [r["expiry_reason"] for r in rows] == [OrderExpiryReason.PRICE_NOT_MET, None]
     position = portfolio_service.get_portfolio(tdb, 1)["holdings"][0]
     assert position["quantity"] == 150
     assert position["average_cost"] == fees.new_average_cost(D("90"), 100, D("95.01"), 50)
@@ -137,7 +143,8 @@ def test_sell_fill_strict_boundary_and_tax(tdb, sid, price, expected_tax):
     equal = place(tdb, SIDE_SELL, str(price + 2), 1000, sid)
     add_bar(tdb, sid, close=price, high=price + 2, low=price - 2)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(1, 1)
-    assert order_service.list_orders(tdb, 1, ORDER_EXPIRED)[0]["order_id"] == equal["order_id"]
+    expired, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
+    assert (expired["order_id"], expired["expiry_reason"]) == (equal["order_id"], OrderExpiryReason.PRICE_NOT_MET)
     trade, = portfolio_service.list_trades(tdb, 1)
     rate = D(expected_tax) / (price * 1000)
     credit = fees.sell_credit(D(price), 1000, rate)
@@ -148,18 +155,27 @@ def test_sell_fill_strict_boundary_and_tax(tdb, sid, price, expected_tax):
     assert portfolio["holdings"][0]["quantity"] == 1000
 
 
-@pytest.mark.parametrize("reason", ["halted", "frozen", "disabled"])
-def test_expiration_releases_cash_and_shares(tdb, reason):
+@pytest.mark.parametrize(("scenario", "expected_reason"), [
+    ("halted", OrderExpiryReason.NO_DAILY_PRICE),
+    ("frozen", OrderExpiryReason.ACCOUNT_FROZEN),
+    ("disabled", OrderExpiryReason.SECURITY_DISABLED),
+])
+def test_expiration_records_reason_and_releases_cash_and_shares(tdb, scenario, expected_reason):
     hold(tdb)
     place(tdb)
     place(tdb, SIDE_SELL)
-    if reason != "halted":
+    if scenario != "halted":
         add_bar(tdb)
-    if reason == "frozen":
+    if scenario == "frozen":
         admin_service.set_account_status(tdb, 1, ACCOUNT_FROZEN)
-    if reason == "disabled":
+    if scenario == "disabled":
         admin_service.update_security(tdb, "2330", {"status": SECURITY_DISABLED})
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(0, 2)
+    if scenario == "frozen":
+        admin_service.set_account_status(tdb, 1, ACCOUNT_ACTIVE)
+    expired = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
+    responses = [OrderOut.model_validate(order).model_dump(mode="json") for order in expired]
+    assert [order["expiry_reason"] for order in responses] == [expected_reason.value] * 2
     assert portfolio_service.get_account(tdb, 1)["available_cash"] == D("1000000")
 
 
@@ -194,6 +210,32 @@ def test_fill_rolls_back_before_fallback_expiry(tdb, monkeypatch):
 
     monkeypatch.setattr(settlement, "_settle_one", fail_after_fill)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(1, 1)
-    assert order_service.list_orders(tdb, 1, ORDER_EXPIRED)[0]["order_id"] == failed["order_id"]
+    expired, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
+    assert (expired["order_id"], expired["expiry_reason"]) == (failed["order_id"], OrderExpiryReason.SETTLEMENT_ERROR)
     assert len(portfolio_service.list_trades(tdb, 1)) == 1
     assert portfolio_service.get_portfolio(tdb, 1)["holdings"][0]["quantity"] == 10
+
+
+def test_expiry_migration_preserves_legacy_orders_and_limits_reason_codes(tdb):
+    migration = Path(__file__).resolve().parents[1] / "sql/migrations/0001_order_expiry_reason.sql"
+    with tdb.transaction(force_rollback=True):
+        tdb.execute("ALTER TABLE orders DROP COLUMN expiry_reason")
+        order_id = tdb.execute(
+            """INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date, status)
+               VALUES (1, '2330', %s, 100, 10, %s, %s, %s) RETURNING order_id""",
+            (SIDE_BUY, clock.now(), FRI, ORDER_EXPIRED),
+        ).fetchone()["order_id"]
+        for _ in range(2):
+            tdb.execute(migration.read_text(encoding="utf-8"))
+
+        order, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
+        assert (order["order_id"], order["expiry_reason"]) == (order_id, None)
+        assert OrderOut.model_validate(order).model_dump(mode="json")["expiry_reason"] is None
+        with pytest.raises(psycopg.errors.CheckViolation), tdb.transaction():
+            tdb.execute("UPDATE orders SET expiry_reason = 'UNKNOWN' WHERE order_id = %s", (order_id,))
+
+        with pytest.raises(psycopg.errors.CheckViolation), tdb.transaction():
+            tdb.execute(
+                "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
+                (ORDER_CANCELLED, OrderExpiryReason.PRICE_NOT_MET.value, order_id),
+            )

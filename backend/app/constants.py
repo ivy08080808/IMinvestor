@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import time
 from decimal import Decimal
+from enum import Enum
 
 # ---- Roles (USERS.role) ------------------------------------------------------
 ROLE_USER = "User"
@@ -27,6 +28,15 @@ ORDER_PENDING = "待成交"
 ORDER_FILLED = "已成交"
 ORDER_CANCELLED = "已取消"
 ORDER_EXPIRED = "已失效"
+
+
+class OrderExpiryReason(str, Enum):
+    ACCOUNT_FROZEN = "ACCOUNT_FROZEN"
+    SECURITY_DISABLED = "SECURITY_DISABLED"
+    NO_DAILY_PRICE = "NO_DAILY_PRICE"
+    PRICE_NOT_MET = "PRICE_NOT_MET"
+    SETTLEMENT_ERROR = "SETTLEMENT_ERROR"
+
 
 # ---- Security categories (SECURITY_CATEGORY.category_id) --------------------
 CATEGORY_STOCK = 1      # 普通股, tax 0.3%

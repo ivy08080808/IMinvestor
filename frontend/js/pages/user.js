@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { auth, market } from '../store.js';
 import { useLoader } from '../useLoader.js';
 import { ErrorBox, OrderPanel } from '../components.js';
-import { ORDER_STATUS } from '../constants.js';
+import { ORDER_STATUS, SIDE } from '../constants.js';
 import { money, price, pct, signed, trendClass, dt, isoDate } from '../format.js';
 
 const fmt = { money, price, pct, signed, trendClass, dt };
@@ -188,6 +188,21 @@ export const WatchlistPage = {
     </div>`,
 };
 
+const EXPIRY_MESSAGES = {
+  ACCOUNT_FROZEN: '結算時帳戶已凍結',
+  SECURITY_DISABLED: '結算時證券已停用',
+  NO_DAILY_PRICE: '該證券當日無行情',
+  SETTLEMENT_ERROR: '結算處理失敗',
+};
+
+function expiryReason(order) {
+  if (order.status !== '已失效') return '—';
+  if (order.expiry_reason === 'PRICE_NOT_MET') {
+    return order.side === SIDE.BUY ? '買價未高於當日最低價' : '賣價未低於當日最高價';
+  }
+  return EXPIRY_MESSAGES[order.expiry_reason] ?? '未記錄原因';
+}
+
 export const OrdersPage = {
   components: { ErrorBox },
   setup() {
@@ -206,7 +221,7 @@ export const OrdersPage = {
     }
     watch(status, () => list.reload());
     watch(() => market.tick, () => list.reload());   // see settlement results / other window
-    return { status, list, cancel, error, ORDER_STATUS, ...fmt };
+    return { status, list, cancel, error, ORDER_STATUS, expiryReason, ...fmt };
   },
   template: `
     <div><h2>委託紀錄</h2>
@@ -214,11 +229,11 @@ export const OrdersPage = {
         <option v-for="s in ORDER_STATUS" :key="s" :value="s">{{ s }}</option></select></div>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
       <table v-if="list.data.value"><thead><tr><th>#</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
-        <th>送出時間</th><th>歸屬日</th><th>狀態</th><th></th></tr></thead>
+        <th>送出時間</th><th>歸屬日</th><th>狀態</th><th>失效原因</th><th></th></tr></thead>
         <tbody><tr v-for="o in list.data.value" :key="o.order_id">
           <td>{{ o.order_id }}</td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
           <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td>
-          <td>{{ o.belong_date }}</td><td>{{ o.status }}</td>
+          <td>{{ o.belong_date }}</td><td>{{ o.status }}</td><td>{{ expiryReason(o) }}</td>
           <td><button v-if="o.status==='待成交'" class="link" @click="cancel(o)">取消</button></td></tr></tbody></table>
     </div>`,
 };

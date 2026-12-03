@@ -10,7 +10,10 @@ from typing import Any, Dict, Optional
 import psycopg
 
 from app import clock, fees
-from app.constants import ACCOUNT_FROZEN, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SECURITY_DISABLED, SIDE_BUY
+from app.constants import (
+    ACCOUNT_FROZEN, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SECURITY_DISABLED, SIDE_BUY,
+    OrderExpiryReason,
+)
 from app.services.order_service import _release_freeze
 
 log = logging.getLogger(__name__)
@@ -61,17 +64,20 @@ def _lock_pending(conn: psycopg.Connection, order_id: int) -> Optional[Dict[str,
     return order if order is not None and order["status"] == ORDER_PENDING else None
 
 
-def _expire(conn: psycopg.Connection, order: Dict[str, Any]) -> str:
-    """Release the reservation and expire a locked pending order."""
+def _expire(conn: psycopg.Connection, order: Dict[str, Any], reason: OrderExpiryReason) -> str:
+    """Release the reservation and record why the locked order expired."""
     _release_freeze(conn, order, order["user_id"])
-    conn.execute("UPDATE orders SET status = %s WHERE order_id = %s", (ORDER_EXPIRED, order["order_id"]))
+    conn.execute(
+        "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
+        (ORDER_EXPIRED, reason.value, order["order_id"]),
+    )
     return "expired"
 
 
 def _expire_if_pending(conn: psycopg.Connection, order_id: int) -> str:
     """Recheck pending status after a failed settlement transaction."""
     order = _lock_pending(conn, order_id)
-    return "skipped" if order is None else _expire(conn, order)
+    return "skipped" if order is None else _expire(conn, order, OrderExpiryReason.SETTLEMENT_ERROR)
 
 
 def _settle_one(conn: psycopg.Connection, order_id: int, d: date) -> str:
@@ -90,14 +96,18 @@ def _settle_one(conn: psycopg.Connection, order_id: int, d: date) -> str:
         "SELECT high_price, low_price FROM daily_price WHERE security_id = %s AND trade_date = %s",
         (sid, d),
     ).fetchone()
-    if account["status"] == ACCOUNT_FROZEN or security["status"] == SECURITY_DISABLED or bar is None:
-        return _expire(conn, order)
+    if account["status"] == ACCOUNT_FROZEN:
+        return _expire(conn, order, OrderExpiryReason.ACCOUNT_FROZEN)
+    if security["status"] == SECURITY_DISABLED:
+        return _expire(conn, order, OrderExpiryReason.SECURITY_DISABLED)
+    if bar is None:
+        return _expire(conn, order, OrderExpiryReason.NO_DAILY_PRICE)
 
     price, qty = order["price"], order["quantity"]
     buy = order["side"] == SIDE_BUY
     crosses = price > bar["low_price"] if buy else price < bar["high_price"]
     if not crosses:
-        return _expire(conn, order)
+        return _expire(conn, order, OrderExpiryReason.PRICE_NOT_MET)
 
     now = clock.now()
     if buy:

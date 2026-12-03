@@ -16,6 +16,8 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.constants import OrderExpiryReason
+
 Side = Literal["買", "賣"]
 OrderStatus = Literal["待成交", "已成交", "已取消", "已失效"]
 
@@ -168,6 +170,7 @@ class OrderOut(BaseModel):
     submit_time: datetime
     belong_date: date
     status: OrderStatus
+    expiry_reason: Optional[OrderExpiryReason] = None
 
 
 class TradeOut(BaseModel):

@@ -125,7 +125,17 @@ CREATE TABLE orders (
     belong_date  date           NOT NULL
                  REFERENCES trading_calendar (calendar_date) ON DELETE RESTRICT ON UPDATE CASCADE,
     status       varchar(10)    NOT NULL DEFAULT '待成交'
-                 CHECK (status IN ('待成交', '已成交', '已取消', '已失效'))
+                 CHECK (status IN ('待成交', '已成交', '已取消', '已失效')),
+    expiry_reason text,
+    CONSTRAINT orders_expiry_reason_check CHECK (
+        expiry_reason IS NULL OR (
+            status = '已失效'
+            AND expiry_reason IN (
+                'ACCOUNT_FROZEN', 'SECURITY_DISABLED', 'NO_DAILY_PRICE',
+                'PRICE_NOT_MET', 'SETTLEMENT_ERROR'
+            )
+        )
+    )
 );
 
 -- ---------------------------------------------------------------------

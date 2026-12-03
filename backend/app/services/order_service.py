@@ -94,7 +94,7 @@ def place_order(
             """INSERT INTO orders (user_id, security_id, side, price, quantity,
                                    submit_time, belong_date, status)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-               RETURNING order_id, security_id, side, price, quantity, submit_time, belong_date, status""",
+               RETURNING order_id, security_id, side, price, quantity, submit_time, belong_date, status, expiry_reason""",
             (user_id, security_id, side, price, quantity, t, belong, ORDER_PENDING),
         ).fetchone()
         return dict(order, security_name=security["security_name"])
@@ -125,7 +125,7 @@ def cancel_order(conn: psycopg.Connection, user_id: int, order_id: int) -> Dict[
         # Settlement and cancellation arbitrate on the same order row.
         order = conn.execute(
             """SELECT o.order_id, o.security_id, s.security_name, o.side, o.price,
-                      o.quantity, o.submit_time, o.belong_date, o.status
+                      o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
                FROM orders o JOIN security s USING (security_id)
                WHERE o.order_id = %s AND o.user_id = %s FOR UPDATE OF o""",
             (order_id, user_id),
@@ -151,7 +151,7 @@ def list_orders(
         raise AppError("INVALID_STATUS", "無效的委託狀態。", 400)
     return conn.execute(
         """SELECT o.order_id, o.security_id, s.security_name, o.side, o.price,
-                  o.quantity, o.submit_time, o.belong_date, o.status
+                  o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
            FROM orders o JOIN security s USING (security_id)
            WHERE (%(uid)s::bigint IS NULL OR o.user_id = %(uid)s)
              AND (%(status)s::text IS NULL OR o.status = %(status)s)
