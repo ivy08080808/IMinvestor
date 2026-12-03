@@ -81,23 +81,47 @@ def test_admin_security_creation_edits_and_search(tdb):
     rejected("NOT_FOUND", admin_service.update_security, tdb, "missing", {"category_id": 2})
 
 
-def test_admin_calendar_respects_pending_orders(tdb, monkeypatch):
+def test_admin_calendar_moves_pending_orders_to_next_trading_day(tdb, monkeypatch):
     rejected("PAST_DATE", admin_service.upsert_calendar_day, tdb, FRI, False)
-    future = date(2031, 1, 7)
-    assert admin_service.upsert_calendar_day(tdb, future, False) == {
-        "calendar_date": future, "is_trading_day": False,
+    next_day = date(2031, 1, 9)
+    admin_service.upsert_calendar_day(tdb, date(2031, 1, 7), False)
+    admin_service.upsert_calendar_day(tdb, date(2031, 1, 8), False)
+    admin_service.upsert_calendar_day(tdb, next_day, True)
+    add_bar(tdb)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
+    hold(tdb)
+    cancelled = place(tdb)
+    cancelled = order_service.cancel_order(tdb, 1, cancelled["order_id"])
+    buy = place(tdb)
+    sell = place(tdb, SIDE_SELL)
+    assert buy["belong_date"] == sell["belong_date"] == cancelled["belong_date"] == MON
+    account = portfolio_service.get_account(tdb, 1)
+    holding = tdb.execute("SELECT quantity, frozen_quantity FROM holding").fetchone()
+
+    assert admin_service.upsert_calendar_day(tdb, MON, False) == {
+        "calendar_date": MON, "is_trading_day": False,
     }
+
+    assert order_service.list_orders(tdb, 1) == [
+        dict(sell, belong_date=next_day), dict(buy, belong_date=next_day), cancelled,
+    ]
+    assert portfolio_service.get_account(tdb, 1) == account
+    assert tdb.execute("SELECT quantity, frozen_quantity FROM holding").fetchone() == holding
+    assert settlement.settle_day(tdb, MON) == settlement.SettleResult(0, 0)
+    add_bar(tdb, day=next_day)
+    assert settlement.settle_day(tdb, next_day) == settlement.SettleResult(2, 0)
+
+
+def test_admin_calendar_without_destination_preserves_pending_order(tdb, monkeypatch):
     add_bar(tdb)
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
     order = place(tdb)
     assert order["belong_date"] == MON
-    rejected("HAS_PENDING_ORDERS", admin_service.upsert_calendar_day, tdb, MON, False)
-    order_service.cancel_order(tdb, 1, order["order_id"])
-    admin_service.upsert_calendar_day(tdb, MON, False)
-    assert admin_service.list_calendar(tdb, MON, future) == [
-        {"calendar_date": MON, "is_trading_day": False},
-        {"calendar_date": future, "is_trading_day": False},
-    ]
+
+    rejected("CALENDAR_MISSING", admin_service.upsert_calendar_day, tdb, MON, False)
+
+    assert admin_service.list_calendar(tdb, MON, MON) == [{"calendar_date": MON, "is_trading_day": True}]
+    assert order_service.list_orders(tdb, 1) == [order]
 
 
 def test_admin_users_and_account_status(tdb):

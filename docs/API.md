@@ -33,7 +33,7 @@
 
 `UNAUTHENTICATED` `FORBIDDEN` `BAD_CREDENTIALS` `USER_EXISTS` `NOT_FOUND` `NOT_IMPLEMENTED`
 `SETTLING` `CALENDAR_MISSING` `ACCOUNT_FROZEN` `SECURITY_DISABLED` `NO_PRICE` `PRICE_OUT_OF_RANGE`
-`INSUFFICIENT_CASH` `INSUFFICIENT_SHARES` `NOT_CANCELLABLE` `DUPLICATE` `HAS_PENDING_ORDERS`
+`INSUFFICIENT_CASH` `INSUFFICIENT_SHARES` `NOT_CANCELLABLE` `DUPLICATE`
 `INVALID_STATUS` `PAST_DATE` `INVALID_CATEGORY` `CALENDAR_CHANGED`
 
 ---
@@ -101,7 +101,7 @@
 | POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | ✅ |
 | PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | ✅ |
 | GET | `/api/admin/calendar?from=&to=` | 交易日曆 | ✅ |
-| PUT | `/api/admin/calendar` | 登錄休市日 `CalendarDayIn` | ✅ |
+| PUT | `/api/admin/calendar` | 設定未來日期是否交易。設為休市會將待成交委託順延至下一個交易日 | ✅ |
 | GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | ✅ |
 | PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | ✅ |
 | GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | ✅ |
@@ -109,6 +109,8 @@
 | GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | ✅ |
 | GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | ✅ |
 | GET | `/api/admin/settlement-runs` | 每日 15:00 自動結算紀錄（唯讀） | ✅ |
+
+設定休市時只更新待成交委託的 `belong_date`，並保留原本的價格、股數與凍結。若有待成交委託但找不到已登錄的下一個交易日，回傳 `CALENDAR_MISSING`，日曆與委託都維持原值。
 
 > 沒有「刪除使用者」與「手動匯入／結算」端點，這是刻意的設計（計畫書 v2、v3）。
 

@@ -67,6 +67,7 @@ export const AdminCalendarPage = {
   },
   template: `
     <div><h2>交易日曆</h2>
+      <p class="muted">設為休市後，待成交委託會順延到下一個交易日。</p>
       <form class="form-row" @submit.prevent="list.reload()">
         <label>從 <input type="date" v-model="from"></label><label>到 <input type="date" v-model="to"></label><button>查詢</button></form>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
