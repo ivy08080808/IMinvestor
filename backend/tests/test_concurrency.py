@@ -1,7 +1,7 @@
 """Exercise lock ordering with separate committed PostgreSQL connections."""
 
 from concurrent.futures import Future
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from threading import Barrier, Thread
 
@@ -107,16 +107,37 @@ def test_freeze_and_placement_share_the_account_lock(tdb, make_conn):
 def test_future_holiday_cannot_strand_a_pending_order(tdb, make_conn, monkeypatch):
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
     add_bar(tdb)
+    next_day = date(2031, 1, 7)
+    admin_service.upsert_calendar_day(tdb, next_day, True)
 
     def close_day(conn):
         return admin_service.upsert_calendar_day(conn, MON, False)["is_trading_day"]
 
     placed, changed = compete(make_conn, place, close_day)
-    if changed is False:
-        assert placed in ("CALENDAR_MISSING", "CALENDAR_CHANGED")
+    assert changed is False
+    assert admin_service.list_calendar(tdb, MON, MON)[0]["is_trading_day"] is False
+
+    if placed == "CALENDAR_CHANGED":
         assert order_service.list_orders(tdb, 1) == []
-    else:
-        assert changed == "HAS_PENDING_ORDERS"
-        assert placed["belong_date"] == MON
-    day = admin_service.list_calendar(tdb, MON, MON)[0]
-    assert day["is_trading_day"] == (changed == "HAS_PENDING_ORDERS")
+        placed = place(tdb)
+    assert isinstance(placed, dict)
+    pending, = order_service.list_orders(tdb, 1, ORDER_PENDING)
+    assert pending == dict(placed, belong_date=next_day)
+
+
+def test_concurrent_closures_move_pending_orders_past_both_holidays(tdb, make_conn, monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
+    add_bar(tdb)
+    tuesday, wednesday = date(2031, 1, 7), date(2031, 1, 8)
+    admin_service.upsert_calendar_day(tdb, tuesday, True)
+    admin_service.upsert_calendar_day(tdb, wednesday, True)
+    order = place(tdb)
+
+    def close_monday(conn):
+        return admin_service.upsert_calendar_day(conn, MON, False)["is_trading_day"]
+
+    def close_tuesday(conn):
+        return admin_service.upsert_calendar_day(conn, tuesday, False)["is_trading_day"]
+
+    assert compete(make_conn, close_monday, close_tuesday) == [False, False]
+    assert order_service.list_orders(tdb, 1, ORDER_PENDING) == [dict(order, belong_date=wednesday)]

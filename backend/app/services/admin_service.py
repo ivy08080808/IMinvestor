@@ -14,7 +14,7 @@ import psycopg
 from psycopg import sql
 from psycopg.errors import ForeignKeyViolation, NumericValueOutOfRange, UniqueViolation
 
-from app import clock
+from app import clock, market
 from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING
 from app.errors import AppError
 from app.services.quote_service import _escape_like
@@ -94,11 +94,7 @@ def list_calendar(conn: psycopg.Connection, date_from: date, date_to: date) -> L
 
 
 def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_trading_day: bool) -> Dict[str, Any]:
-    """INSERT ... ON CONFLICT (calendar_date) DO UPDATE.
-
-    Must refuse to turn a day into a non-trading day if pending orders already
-    belong to it (AppError("HAS_PENDING_ORDERS", 409)).
-    """
+    """Set a future calendar day and move any pending orders if it closes."""
     if calendar_date <= clock.today():
         raise AppError("PAST_DATE", "只能修改今天之後的交易日曆。", 400)
     with conn.transaction():
@@ -119,7 +115,13 @@ def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_tradin
             "SELECT 1 FROM orders WHERE belong_date = %s AND status = %s LIMIT 1",
             (calendar_date, ORDER_PENDING),
         ).fetchone():
-            raise AppError("HAS_PENDING_ORDERS", "此日期仍有待成交委託，無法設為休市。", 409)
+            # Lock calendar rows in date order before touching pending orders.
+            next_day = market.next_trading_day(conn, calendar_date, lock=True)
+            conn.execute(
+                """UPDATE orders SET belong_date = %s
+                   WHERE belong_date = %s AND status = %s""",
+                (next_day, calendar_date, ORDER_PENDING),
+            )
         return conn.execute(
             """UPDATE trading_calendar SET is_trading_day = %s WHERE calendar_date = %s
                RETURNING calendar_date, is_trading_day""",

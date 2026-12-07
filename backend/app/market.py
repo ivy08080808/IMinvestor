@@ -78,27 +78,21 @@ def is_trading_day(conn: psycopg.Connection, d: date) -> bool:
     return bool(row["is_trading_day"])
 
 
-def next_trading_day(conn: psycopg.Connection, d: date) -> date:
-    """Return the first trading day strictly after ``d``.
-
-    Raises:
-        AppError(CALENDAR_MISSING): no future trading day is registered.
-    """
-    row = conn.execute(
-        """
-        SELECT MIN(calendar_date) AS d
-        FROM trading_calendar
-        WHERE calendar_date > %s AND is_trading_day
-        """,
-        (d,),
-    ).fetchone()
-    if row is None or row["d"] is None:
+def next_trading_day(conn: psycopg.Connection, d: date, *, lock: bool = False) -> date:
+    """Return the first trading day strictly after d, optionally holding a share lock."""
+    query = """SELECT calendar_date FROM trading_calendar
+               WHERE calendar_date > %s AND is_trading_day
+               ORDER BY calendar_date LIMIT 1"""
+    if lock:
+        query += " FOR SHARE"
+    row = conn.execute(query, (d,)).fetchone()
+    if row is None:
         raise AppError(
             "CALENDAR_MISSING",
             f"交易日曆尚未登錄 {d} 之後的交易日，請 Admin 補登。",
             status_code=503,
         )
-    return row["d"]
+    return row["calendar_date"]
 
 
 def latest_due_trade_date(conn: psycopg.Connection, t: datetime) -> Optional[date]:
