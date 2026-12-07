@@ -73,7 +73,7 @@ function securityHref(id, name) {
 }
 
 const QuoteTable = {
-  props: { rows: Array, removable: Boolean },
+  props: { rows: Array, removable: Boolean, emptyMessage: { type: String, default: '沒有資料' } },
   emits: ['remove'],
   setup() { return { securityHref, ...fmt }; },
   template: `
@@ -92,7 +92,7 @@ const QuoteTable = {
           <td>{{ money(r.volume) }}</td>
           <td v-if="removable"><button class="link" @click="$emit('remove', r.security_id)">移除</button></td>
         </tr>
-        <tr v-if="!rows || !rows.length"><td colspan="12" class="muted">沒有資料</td></tr>
+        <tr v-if="!rows || !rows.length"><td :colspan="removable ? 12 : 11" class="muted">{{ emptyMessage }}</td></tr>
       </tbody>
     </table>`,
 };
@@ -101,18 +101,17 @@ export const MarketPage = {
   components: { ErrorBox, QuoteTable },
   setup() {
     const q = ref('');
-    const activeQuery = ref('');
-    const { data: rows, error, loading, reload } = useLoader(async (query = '') => {
-      if (!query) return api.topVolume();
-      const secs = await api.searchSecurities(query);
-      return secs.length ? api.quotes(secs.map(s => s.security_id)) : [];
+    const { data: result, error, loading, reload } = useLoader(async (query = '') => {
+      if (!query) return { query, rows: await api.topVolume() };
+      const securities = await api.searchSecurities(query);
+      const rows = securities.length ? await api.quotes(securities.map(s => s.security_id)) : [];
+      return { query, rows };
     });
     function search() {
       if (loading.value) return;
-      activeQuery.value = q.value.trim();
-      return reload(activeQuery.value);
+      return reload(q.value.trim());
     }
-    return { q, activeQuery, rows, error, loading, search };
+    return { q, result, error, loading, search };
   },
   template: `
     <div>
@@ -120,11 +119,12 @@ export const MarketPage = {
       <form class="form-row" @submit.prevent="search">
         <input v-model="q" placeholder="輸入代號或名稱，例如 2330、台積、0050">
         <button type="submit" :disabled="loading">搜尋</button>
+        <span class="muted" role="status">{{ loading ? '載入行情中…' : '' }}</span>
       </form>
-      <h3>{{ activeQuery ? '搜尋結果' : '成交量前 10 名' }}</h3>
+      <h3>{{ result?.query ? '搜尋結果' : '成交量前 10 名' }}</h3>
       <ErrorBox :error="error" />
-      <p v-if="loading" class="muted" role="status">載入行情中…</p>
-      <QuoteTable v-else-if="!error" :rows="rows" />
+      <QuoteTable v-if="result" :rows="result.rows" :aria-busy="loading"
+        :empty-message="result.query ? '找不到符合的證券' : '目前沒有可顯示的行情'" />
       <p class="muted">顯示最新一個交易日的行情（含當日開盤價）；漲跌以昨收（參考價）為基準。行情於每個交易日 15:00 自動更新。</p>
     </div>`,
 };
