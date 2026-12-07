@@ -49,8 +49,8 @@
 
 | 項目 | 檔案 | 說明 |
 |---|---|---|
-| MongoDB | `scripts/init_mongo.py`（已完成）、`behavior_log.view_to_order_conversion` | 行為紀錄分析 |
-| 分析 SQL | `sql/analysis/*.sql` | 至少 5 支，見該資料夾 README |
+| MongoDB | `scripts/init_mongo.py`、`scripts/security_interest.py` | 證券關心次數（搜尋與個股瀏覽） |
+| 分析 SQL | `sql/analysis/*.sql` | 五項分析，見該資料夾 README |
 | 合成資料 | `scripts/gen_synthetic.py` | 用 B 的引擎在 2026 行情上重播，約 50 萬筆委託 |
 | Index 效能 | `scripts/benchmark_index.py` | EXPLAIN ANALYZE 前後比較，給報告用 |
 | 前端美化 | `frontend/` | 頁面已可用；可加走勢圖、Admin 分析頁 |
