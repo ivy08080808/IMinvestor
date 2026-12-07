@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal as D
 from pathlib import Path
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -52,6 +53,8 @@ def test_buy_reserves_cash_and_lists_order(tdb):
     assert (account["available_cash"], account["frozen_cash"]) == (D("1000000") - need, need)
     assert (order["belong_date"], order["status"]) == (FRI, ORDER_PENDING)
     assert order["expiry_reason"] is None
+    assert order["order_id"].version == 4
+    assert OrderOut.model_validate(order).model_dump(mode="json")["order_id"] == str(order["order_id"])
     assert order_service.list_orders(tdb, None) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING, offset=1) == []
@@ -200,11 +203,14 @@ def test_fill_rolls_back_before_fallback_expiry(tdb, monkeypatch):
     add_bar(tdb)
     failed = place(tdb)
     place(tdb)
+    failed_internal_id = tdb.execute(
+        "SELECT order_id FROM orders WHERE order_uid = %s", (failed["order_id"],),
+    ).fetchone()["order_id"]
     original = settlement._settle_one
 
     def fail_after_fill(conn, oid, day):
         result = original(conn, oid, day)
-        if oid == failed["order_id"]:
+        if oid == failed_internal_id:
             raise psycopg.IntegrityError("simulated write failure")
         return result
 
@@ -220,16 +226,17 @@ def test_expiry_migration_preserves_legacy_orders_and_limits_reason_codes(tdb):
     migration = Path(__file__).resolve().parents[1] / "sql/migrations/0001_order_expiry_reason.sql"
     with tdb.transaction(force_rollback=True):
         tdb.execute("ALTER TABLE orders DROP COLUMN expiry_reason")
-        order_id = tdb.execute(
+        order_ids = tdb.execute(
             """INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date, status)
-               VALUES (1, '2330', %s, 100, 10, %s, %s, %s) RETURNING order_id""",
+               VALUES (1, '2330', %s, 100, 10, %s, %s, %s) RETURNING order_id, order_uid""",
             (SIDE_BUY, clock.now(), FRI, ORDER_EXPIRED),
-        ).fetchone()["order_id"]
+        ).fetchone()
+        order_id = order_ids["order_id"]
         for _ in range(2):
             tdb.execute(migration.read_text(encoding="utf-8"))
 
         order, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
-        assert (order["order_id"], order["expiry_reason"]) == (order_id, None)
+        assert (order["order_id"], order["expiry_reason"]) == (order_ids["order_uid"], None)
         assert OrderOut.model_validate(order).model_dump(mode="json")["expiry_reason"] is None
         with pytest.raises(psycopg.errors.CheckViolation), tdb.transaction():
             tdb.execute("UPDATE orders SET expiry_reason = 'UNKNOWN' WHERE order_id = %s", (order_id,))
@@ -239,3 +246,30 @@ def test_expiry_migration_preserves_legacy_orders_and_limits_reason_codes(tdb):
                 "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
                 (ORDER_CANCELLED, OrderExpiryReason.PRICE_NOT_MET.value, order_id),
             )
+
+
+def test_uid_migration_preserves_trades_and_uniquely_identifies_orders(tdb):
+    add_bar(tdb)
+    original = place(tdb)
+    assert settlement.settle_day(tdb, FRI).filled == 1
+    internal_id = tdb.execute(
+        'SELECT order_id FROM orders WHERE order_uid = %s', (original['order_id'],),
+    ).fetchone()['order_id']
+    migration = Path(__file__).resolve().parents[1] / 'sql/migrations/0002_order_uid.sql'
+    with tdb.transaction(force_rollback=True):
+        tdb.execute('ALTER TABLE orders DROP COLUMN order_uid')
+        tdb.execute(migration.read_text(encoding='utf-8'))
+        order, = order_service.list_orders(tdb, 1, ORDER_FILLED)
+        assert isinstance(order['order_id'], UUID) and order['order_id'].version == 4
+        assert tdb.execute('SELECT order_id FROM trade').fetchone()['order_id'] == internal_id
+        trade, = portfolio_service.list_trades(tdb, 1)
+        assert trade['order_id'] == order['order_id']
+
+        tdb.execute(migration.read_text(encoding='utf-8'))
+        assert order_service.list_orders(tdb, 1, ORDER_FILLED) == [order]
+        pending = place(tdb)
+        assert pending['order_id'] != order['order_id']
+        with pytest.raises(psycopg.errors.UniqueViolation), tdb.transaction():
+            tdb.execute('UPDATE orders SET order_uid = %s WHERE order_uid = %s',
+                        (order['order_id'], pending['order_id']))
+        assert order_service.cancel_order(tdb, 1, pending['order_id'])['status'] == ORDER_CANCELLED

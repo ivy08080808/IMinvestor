@@ -8,10 +8,10 @@
 
 ```text
 ORDERS (Order_id, User_id, Security_id, Side, Price, Quantity,
-        Submit_time, Belong_date, Status, Expiry_reason)
+        Submit_time, Belong_date, Status, Expiry_reason, Order_uid)
 ```
 
-- 主鍵為 `Order_id`。
+- 主鍵為 `Order_id`，`Order_uid` 為使用者及 API 使用的唯一委託編號。
 - `User_id` 參照 `ACCOUNT(User_id)`，`Security_id` 參照 `SECURITY(Security_id)`，`Belong_date` 參照 `TRADING_CALENDAR(Calendar_date)`。三個外鍵的刪除規則均為 `RESTRICT`，更新規則均為 `CASCADE`。
 
 ## 2.3 資料字典
@@ -19,6 +19,7 @@ ORDERS (Order_id, User_id, Security_id, Side, Price, Quantity,
 | 欄位 | 意義 | 資料型別 | 鍵與限制 | 值域 |
 |---|---|---|---|---|
 | `Order_id` | 委託代號 | `bigserial` | PK，由系統產生 | 唯一委託代號 |
+| `Order_uid` | 對外委託編號 | `uuid` | `UNIQUE`、`NOT NULL`，預設 `gen_random_uuid()` | 隨機 UUID v4 |
 | `User_id` | 委託人 | `bigint` | FK、`NOT NULL` | 存在於 `ACCOUNT` 的使用者代號 |
 | `Security_id` | 委託標的 | `varchar(10)` | FK、`NOT NULL` | 存在於 `SECURITY` 的證券代號 |
 | `Side` | 買賣別 | `varchar(2)` | `NOT NULL` | `買`、`賣` |
@@ -45,7 +46,7 @@ ORDERS (Order_id, User_id, Security_id, Side, Price, Quantity,
 
 ## 2.4 正規化分析
 
-新增的函數相依為 `Order_id → Expiry_reason`。`Status` 只限制哪種狀態可以有原因。已失效的委託可能有不同原因，所以 `Status` 無法決定具體原因。`Order_id` 仍是主鍵，原有的正規化結論維持。
+新增的函數相依為 `Order_id → Expiry_reason`。`Status` 只限制哪種狀態可以有原因。已失效的委託可能有不同原因，所以 `Status` 無法決定具體原因。`Order_id` 仍是主鍵，`Order_uid` 是另一個候選鍵。原有的正規化結論維持。
 
 ## 資料庫遷移
 

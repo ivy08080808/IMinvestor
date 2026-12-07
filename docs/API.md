@@ -93,6 +93,8 @@
 | GET | `/api/account` | 可用／凍結現金、帳戶狀態 | — | `AccountOut` | ✅ |
 | GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | ✅ |
 
+`OrderOut.order_id` 和 `TradeOut.order_id` 都是同一筆委託的 UUID 字串。取消委託時，將此 UUID 帶入 `/api/orders/{order_id}/cancel`。資料庫使用 `orders.order_uid` 保存此識別碼。
+
 `OrderOut.expiry_reason` 為結算記錄的失效代碼或 `null`。允許的代碼是 `ACCOUNT_FROZEN`、`SECURITY_DISABLED`、`NO_DAILY_PRICE`、`PRICE_NOT_MET`、`SETTLEMENT_ERROR`。舊失效委託可以為 `null`。各代碼的判定與顯示文字見 [委託失效原因](order-expiry-reason.md)。
 
 ### Admin — 模組 C
@@ -125,7 +127,7 @@
 { "security_id": "2330", "side": "買", "price": "1050.00", "quantity": 100 }
 
 // OrderOut
-{ "order_id": 1, "security_id": "2330", "security_name": "台積電", "side": "買",
+{ "order_id": "c77012fb-216a-4ba0-84b5-f1ce77d8459a", "security_id": "2330", "security_name": "台積電", "side": "買",
   "price": "1050.00", "quantity": 100, "submit_time": "2026-11-19T10:15:00",
   "belong_date": "2026-11-19", "status": "待成交", "expiry_reason": null }
 

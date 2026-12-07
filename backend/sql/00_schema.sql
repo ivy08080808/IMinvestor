@@ -114,6 +114,8 @@ CREATE TABLE watchlist (
 -- ---------------------------------------------------------------------
 CREATE TABLE orders (
     order_id     bigserial      PRIMARY KEY,
+    order_uid    uuid           NOT NULL DEFAULT gen_random_uuid()
+                                CONSTRAINT orders_order_uid_key UNIQUE,
     user_id      bigint         NOT NULL
                  REFERENCES account (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
     security_id  varchar(10)    NOT NULL

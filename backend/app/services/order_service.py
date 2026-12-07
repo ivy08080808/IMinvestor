@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
 import psycopg
 
@@ -94,7 +95,8 @@ def place_order(
             """INSERT INTO orders (user_id, security_id, side, price, quantity,
                                    submit_time, belong_date, status)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-               RETURNING order_id, security_id, side, price, quantity, submit_time, belong_date, status, expiry_reason""",
+               RETURNING order_uid AS order_id, security_id, side, price, quantity,
+                         submit_time, belong_date, status, expiry_reason""",
             (user_id, security_id, side, price, quantity, t, belong, ORDER_PENDING),
         ).fetchone()
         return dict(order, security_name=security["security_name"])
@@ -119,15 +121,15 @@ def _release_freeze(conn: psycopg.Connection, order: Dict[str, Any], user_id: in
             raise RuntimeError("Pending sell order has no holding")
 
 
-def cancel_order(conn: psycopg.Connection, user_id: int, order_id: int) -> Dict[str, Any]:
+def cancel_order(conn: psycopg.Connection, user_id: int, order_id: UUID) -> Dict[str, Any]:
     """Cancel a pending order, including when the account is frozen."""
     with conn.transaction():
         # Settlement and cancellation arbitrate on the same order row.
         order = conn.execute(
-            """SELECT o.order_id, o.security_id, s.security_name, o.side, o.price,
+            """SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
                       o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
                FROM orders o JOIN security s USING (security_id)
-               WHERE o.order_id = %s AND o.user_id = %s FOR UPDATE OF o""",
+               WHERE o.order_uid = %s AND o.user_id = %s FOR UPDATE OF o""",
             (order_id, user_id),
         ).fetchone()
         if order is None:
@@ -135,7 +137,7 @@ def cancel_order(conn: psycopg.Connection, user_id: int, order_id: int) -> Dict[
         if order["status"] != ORDER_PENDING:
             raise AppError("NOT_CANCELLABLE", f"此委託目前為{order['status']}，無法取消。", 409)
         _release_freeze(conn, order, user_id)
-        conn.execute("UPDATE orders SET status = %s WHERE order_id = %s", (ORDER_CANCELLED, order_id))
+        conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_CANCELLED, order_id))
         return dict(order, status=ORDER_CANCELLED)
 
 
@@ -150,7 +152,7 @@ def list_orders(
     if status is not None and status not in (ORDER_PENDING, ORDER_FILLED, ORDER_CANCELLED, ORDER_EXPIRED):
         raise AppError("INVALID_STATUS", "無效的委託狀態。", 400)
     return conn.execute(
-        """SELECT o.order_id, o.security_id, s.security_name, o.side, o.price,
+        """SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
                   o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
            FROM orders o JOIN security s USING (security_id)
            WHERE (%(uid)s::bigint IS NULL OR o.user_id = %(uid)s)

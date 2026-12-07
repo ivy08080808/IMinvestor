@@ -77,7 +77,7 @@ def test_cancel_and_settlement_finish_each_order_once(tdb, make_conn):
         cancelled, result = compete(make_conn, cancel, settle)
         row = tdb.execute(
             """SELECT o.status, t.trade_id FROM orders o LEFT JOIN trade t USING (order_id)
-               WHERE o.order_id = %s""",
+               WHERE o.order_uid = %s""",
             (order_id,),
         ).fetchone()
         if cancelled == ORDER_CANCELLED:

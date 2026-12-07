@@ -93,7 +93,7 @@ def list_trades(
     (report §2.2: derived values are not stored).
     """
     rows = conn.execute(
-        """SELECT t.trade_id, t.order_id, o.security_id, s.security_name, o.side, o.price,
+        """SELECT t.trade_id, o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
                   o.quantity, c.tax_rate, t.realized_profit, t.trade_time
            FROM trade t JOIN orders o USING (order_id)
            JOIN security s ON s.security_id = o.security_id

@@ -91,10 +91,12 @@ cd backend && .venv/bin/python -m pytest
 以 `orders` 所有者在專案根目錄執行增量遷移，再啟動新版後端。
 
 ```bash
-psql -h localhost -U iminvestor -d iminvestor -v ON_ERROR_STOP=1 -f backend/sql/migrations/0001_order_expiry_reason.sql
+psql -h localhost -U iminvestor -d iminvestor -v ON_ERROR_STOP=1 \
+  -f backend/sql/migrations/0001_order_expiry_reason.sql \
+  -f backend/sql/migrations/0002_order_uid.sql
 ```
 
-遷移可以重複執行，並保留帳號和交易資料。新安裝的 `init_db` 已包含此欄位。[失效原因資料字典](docs/order-expiry-reason.md)
+遷移可以重複執行，並保留帳號和交易資料。新安裝的 `init_db` 已包含這兩個欄位。遷移為既有委託補上隨機 UUID，保留原有成交關聯。[失效原因資料字典](docs/order-expiry-reason.md)
 
 ## 使用說明（簡短示例）
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -161,7 +162,7 @@ class OrderCreateIn(BaseModel):
 
 
 class OrderOut(BaseModel):
-    order_id: int
+    order_id: UUID
     security_id: str
     security_name: str
     side: Side
@@ -175,7 +176,7 @@ class OrderOut(BaseModel):
 
 class TradeOut(BaseModel):
     trade_id: int
-    order_id: int
+    order_id: UUID
     security_id: str
     security_name: str
     side: Side

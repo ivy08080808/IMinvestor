@@ -14,7 +14,7 @@ UPDATE account SET available_cash = available_cash - %s,
 INSERT INTO orders (user_id, security_id, side, price, quantity,
                     submit_time, belong_date, status)
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-RETURNING order_id, security_id, side, price, quantity, submit_time, belong_date, status;
+RETURNING order_uid AS order_id, security_id, side, price, quantity, submit_time, belong_date, status;
 ```
 
 市場時鐘先決定歸屬日，服務取得日期共享鎖，再鎖定帳戶。通過帳戶狀態、證券狀態及昨收 ±10% 區間檢查後，買單把委託金額與手續費移至凍結現金。賣單在同一個交易內用 `FOR UPDATE` 鎖持股列，確認可賣股數後增加 `frozen_quantity`。委託與凍結一起提交，任一步失敗就完整回復。
@@ -22,15 +22,15 @@ RETURNING order_id, security_id, side, price, quantity, submit_time, belong_date
 ## 取消委託
 
 ```sql
-SELECT o.order_id, o.security_id, s.security_name, o.side, o.price,
+SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
        o.quantity, o.submit_time, o.belong_date, o.status
 FROM orders o JOIN security s USING (security_id)
-WHERE o.order_id = %s AND o.user_id = %s FOR UPDATE OF o;
+WHERE o.order_uid = %s AND o.user_id = %s FOR UPDATE OF o;
 
 UPDATE holding SET frozen_quantity = frozen_quantity - %s, updated_at = %s
 WHERE user_id = %s AND security_id = %s;
 
-UPDATE orders SET status = %s WHERE order_id = %s;
+UPDATE orders SET status = %s WHERE order_uid = %s;
 ```
 
 先鎖該使用者的委託列，確認仍待成交，才在同一交易釋放凍結與更新狀態。賣單執行上列持股更新，買單把凍結現金移回可用現金。帳戶凍結後仍可取消。

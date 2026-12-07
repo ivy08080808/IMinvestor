@@ -50,11 +50,15 @@ const App = {
     onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
     const current = computed(() => {
-      const m = match(path.value) || match('/market');
+      const [hashPath, query] = path.value.split('?');
+      const m = match(hashPath) || match('/market');
       const role = m.route.role;
       if (role && !auth.isLoggedIn) return match('/login');
       if (role === 'User' && auth.isAdmin) return match('/admin/securities');
       if (role === 'Admin' && !auth.isAdmin) return match('/market');
+      if (m.route.component === SecurityPage) {
+        m.params.name = new URLSearchParams(query).get('name') || undefined;
+      }
       return m;
     });
     const nav = computed(() => (auth.user ? NAV[auth.user.role] : []));
