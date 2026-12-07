@@ -26,7 +26,52 @@ docs/             API 規格、開發約定、分工
 backup/           資料庫備份（pg_dump / mongodump）
 ```
 
-## 安裝
+## 助教驗收（使用雲端資料庫）
+
+網站和 API 在驗收電腦上啟動。FastAPI 依專案根目錄的 `.env` 連到 Neon PostgreSQL 和 MongoDB Atlas。GitHub 提供程式碼和本機設定範例，雲端連線字串與驗收帳密由組員另外提供。
+
+### 1. 設定連線
+
+在專案根目錄執行以下指令。如果已經有 `.env`，請直接編輯原檔。
+
+```bash
+cp -n .env.example .env
+```
+
+在 `.env` 內填入組員提供的 Neon 與 Atlas 連線字串，並停用這台電腦的自動排程。
+
+```dotenv
+DATABASE_URL=<Neon PostgreSQL 連線字串>
+MONGO_URL=<MongoDB Atlas 連線字串>
+MONGO_DB=iminvestor
+SCHEDULER_ENABLED=0
+JWT_SECRET=<這台電腦專用的隨機字串>
+```
+
+可用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生 `JWT_SECRET`。`.env` 已列在 `.gitignore` 中。
+
+### 2. 啟動網站與 API
+
+在第一個終端機，從專案根目錄啟動後端。
+
+```bash
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+cd backend
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+在第二個終端機，從專案根目錄啟動前端。
+
+```bash
+python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
+```
+
+打開 <http://localhost:5173>，用組員提供的驗收帳號登入。可先開「行情」查詢 `2330`，再依帳號權限驗收使用者功能或管理員的「統計」。使用網站註冊、下單等操作會寫入這套共用的雲端資料庫。
+
+雲端資料庫已建好。請跳過下方本機安裝流程的 `init_db`、`backfill` 和 `pytest`。`init_db` 會重建資料表，`pytest` 請在隔離的測試資料庫執行。
+
+## 本機開發安裝
 
 ### 1. 需求
 
