@@ -78,7 +78,7 @@ cd backend && .venv/bin/uvicorn app.main:app --port 8000
 cd frontend && python3 -m http.server 5173
 ```
 
-開啟 <http://localhost:5173>。要展示併行控制時，開兩個瀏覽器視窗（或一般＋無痕）同時操作。
+開啟 <http://localhost:5173>。登入狀態以分頁為單位，重新整理會保留該分頁的帳號。要測試多帳號或併行操作，可開兩個分頁各自登入。從共用登入狀態的舊版更新時，各分頁需要重新登入。
 
 ### 5. 測試
 
