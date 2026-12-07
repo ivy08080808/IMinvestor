@@ -1,7 +1,7 @@
 // App shell: hash router, navigation by role, status bar.
 import { createApp, ref, computed, onMounted, onUnmounted } from './vue.js';
 import { auth } from './store.js';
-import { StatusBar } from './components.js';
+import { StatusBar, TableScroll } from './components.js';
 import {
   LoginPage, MarketPage, SecurityPage, WatchlistPage, OrdersPage, TradesPage, PortfolioPage,
 } from './pages/user.js';
@@ -57,18 +57,42 @@ const App = {
       if (role === 'Admin' && !auth.isAdmin) return match('/market');
       return m;
     });
-    const nav = computed(() => (auth.user ? NAV[auth.user.role] : []));
+    const nav = computed(() => auth.user ? NAV[auth.user.role] || [] : []);
+    const activeHref = computed(() => current.value.route.component === SecurityPage
+      ? '#/market' : '#' + current.value.route.path);
     function logout() { auth.logout(); location.hash = '#/login'; }
-    return { current, nav, auth, logout, path };
+    return { current, nav, activeHref, auth, logout, path };
   },
   template: `
-    <header>
-      <div class="brand">IMinvestor</div>
-      <nav><a v-for="[href, label] in nav" :key="href" :href="href" :class="{active: '#' + path === href}">{{ label }}</a></nav>
-      <div class="user" v-if="auth.user">{{ auth.user.user_name }}（{{ auth.user.role }}）<button class="link" @click="logout">登出</button></div>
-    </header>
-    <StatusBar />
-    <main><component :is="current.route.component" v-bind="current.params" :key="path" /></main>`,
+    <div :class="['app-shell', { 'is-signed-in': auth.user }]">
+      <a href="#main-content" class="skip-link" @click.prevent="$refs.main.focus()">跳至主要內容</a>
+      <div class="sidebar">
+        <a class="brand" :href="auth.user ? '#/market' : '#/login'">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>IMinvestor</span>
+        </a>
+        <nav v-if="auth.user" class="navigation" aria-label="主要導覽">
+          <a v-for="[href, label] in nav" :key="href" :href="href"
+            :class="{ active: activeHref === href }"
+            :aria-current="activeHref === href ? 'page' : null">{{ label }}</a>
+        </nav>
+        <div v-if="auth.user" class="user">
+          <div class="user-identity">
+            <strong>{{ auth.user.user_name }}</strong>
+            <small>{{ auth.isAdmin ? '管理員' : '投資人' }}</small>
+          </div>
+          <button class="button-quiet" @click="logout">登出</button>
+        </div>
+      </div>
+      <div class="workspace">
+        <header class="topbar">
+          <StatusBar :show-account="current.route.path !== '/market'" />
+        </header>
+        <main id="main-content" ref="main" tabindex="-1">
+          <component :is="current.route.component" v-bind="current.params" :key="path" />
+        </main>
+      </div>
+    </div>`,
 };
 
-createApp(App).mount('#app');
+createApp(App).component('TableScroll', TableScroll).mount('#app');

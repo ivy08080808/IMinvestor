@@ -30,22 +30,24 @@ export const AdminSecuritiesPage = {
     return { q, list, form, create, toggle, setCategory, error, CATEGORIES };
   },
   template: `
-    <div><h2>證券管理</h2>
-      <form class="form-row" @submit.prevent="list.reload()"><input v-model="q" placeholder="代號或名稱"><button>查詢</button></form>
+    <div><h1>證券管理</h1>
+      <form class="form-row" @submit.prevent="list.reload()"><input v-model="q" aria-label="證券代號或名稱" placeholder="代號或名稱"><button>查詢</button></form>
       <div class="card"><h3>新增證券</h3>
         <form class="form-row" @submit.prevent="create">
-          <input v-model="form.security_id" placeholder="代號" required maxlength="10">
-          <input v-model="form.security_name" placeholder="名稱" required maxlength="50">
-          <select v-model.number="form.category_id"><option v-for="c in CATEGORIES" :key="c.id" :value="c.id">{{ c.name }}</option></select>
+          <input v-model="form.security_id" aria-label="新增證券代號" placeholder="代號" required maxlength="10">
+          <input v-model="form.security_name" aria-label="新增證券名稱" placeholder="名稱" required maxlength="50">
+          <select v-model.number="form.category_id" aria-label="新增證券類別"><option v-for="c in CATEGORIES" :key="c.id" :value="c.id">{{ c.name }}</option></select>
           <button>新增</button></form></div>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
-      <table v-if="list.data.value"><thead><tr><th>代號</th><th>名稱</th><th>類別</th><th>狀態</th><th></th></tr></thead>
-        <tbody><tr v-for="s in list.data.value" :key="s.security_id">
-          <td>{{ s.security_id }}</td><td>{{ s.security_name }}</td>
-          <td><select :value="s.category_id" @change="setCategory(s, $event.target.value)">
-            <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">{{ c.name }}</option></select></td>
-          <td>{{ s.status }}</td>
-          <td><button class="link" @click="toggle(s)">{{ s.status === '啟用' ? '停用' : '啟用' }}</button></td></tr></tbody></table>
+      <TableScroll v-if="list.data.value" label="證券管理表">
+        <table><thead><tr><th>代號</th><th>名稱</th><th>類別</th><th>狀態</th><th></th></tr></thead>
+          <tbody><tr v-for="s in list.data.value" :key="s.security_id">
+            <td>{{ s.security_id }}</td><td>{{ s.security_name }}</td>
+            <td><select :aria-label="s.security_id + ' 類別'" :value="s.category_id" @change="setCategory(s, $event.target.value)">
+              <option v-for="c in CATEGORIES" :key="c.id" :value="c.id">{{ c.name }}</option></select></td>
+            <td>{{ s.status }}</td>
+            <td><button class="link" @click="toggle(s)">{{ s.status === '啟用' ? '停用' : '啟用' }}</button></td></tr></tbody></table>
+      </TableScroll>
     </div>`,
 };
 
@@ -66,14 +68,16 @@ export const AdminCalendarPage = {
     return { from, to, list, toggle, error };
   },
   template: `
-    <div><h2>交易日曆</h2>
+    <div><h1>交易日曆</h1>
       <form class="form-row" @submit.prevent="list.reload()">
         <label>從 <input type="date" v-model="from"></label><label>到 <input type="date" v-model="to"></label><button>查詢</button></form>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
-      <table v-if="list.data.value"><thead><tr><th>日期</th><th>交易日</th><th></th></tr></thead>
-        <tbody><tr v-for="d in list.data.value" :key="d.calendar_date">
-          <td>{{ d.calendar_date }}</td><td>{{ d.is_trading_day ? '是' : '休市' }}</td>
-          <td><button class="link" @click="toggle(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
+      <TableScroll v-if="list.data.value" label="交易日曆表">
+        <table><thead><tr><th>日期</th><th>交易日</th><th></th></tr></thead>
+          <tbody><tr v-for="d in list.data.value" :key="d.calendar_date">
+            <td>{{ d.calendar_date }}</td><td>{{ d.is_trading_day ? '是' : '休市' }}</td>
+            <td><button class="link" @click="toggle(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
+      </TableScroll>
     </div>`,
 };
 
@@ -101,15 +105,17 @@ export const AdminUsersPage = {
     return { q, list, toggle, open, selected, detail, error, money, dt };
   },
   template: `
-    <div><h2>使用者管理</h2>
+    <div><h1>使用者管理</h1>
       <p class="muted">系統不提供刪除使用者；停用帳戶請使用「凍結」，交易紀錄完整保留。</p>
-      <form class="form-row" @submit.prevent="list.reload()"><input v-model="q" placeholder="名稱或信箱"><button>查詢</button></form>
+      <form class="form-row" @submit.prevent="list.reload()"><input v-model="q" aria-label="使用者名稱或信箱" placeholder="名稱或信箱"><button>查詢</button></form>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
-      <table v-if="list.data.value"><thead><tr><th>ID</th><th>名稱</th><th>信箱</th><th>角色</th><th>帳戶</th><th>可用</th><th>凍結</th><th></th></tr></thead>
-        <tbody><tr v-for="u in list.data.value" :key="u.user_id">
-          <td>{{ u.user_id }}</td><td><a href="" @click.prevent="open(u)">{{ u.user_name }}</a></td><td>{{ u.email }}</td><td>{{ u.role }}</td>
-          <td>{{ u.account_status || '—' }}</td><td>{{ money(u.available_cash) }}</td><td>{{ money(u.frozen_cash) }}</td>
-          <td><button v-if="u.account_status" class="link" @click="toggle(u)">{{ u.account_status === '啟用' ? '凍結' : '解凍' }}</button></td></tr></tbody></table>
+      <TableScroll v-if="list.data.value" label="使用者管理表">
+        <table><thead><tr><th>ID</th><th>名稱</th><th>信箱</th><th>角色</th><th>帳戶</th><th>可用</th><th>凍結</th><th></th></tr></thead>
+          <tbody><tr v-for="u in list.data.value" :key="u.user_id">
+            <td>{{ u.user_id }}</td><td><a href="" @click.prevent="open(u)">{{ u.user_name }}</a></td><td>{{ u.email }}</td><td>{{ u.role }}</td>
+            <td>{{ u.account_status || '—' }}</td><td>{{ money(u.available_cash) }}</td><td>{{ money(u.frozen_cash) }}</td>
+            <td><button v-if="u.account_status" class="link" @click="toggle(u)">{{ u.account_status === '啟用' ? '凍結' : '解凍' }}</button></td></tr></tbody></table>
+      </TableScroll>
       <div class="card" v-if="selected && detail">
         <h3>{{ selected.user_name }}：總資產 {{ money(detail.portfolio.total_assets) }}</h3>
         <p>持股 {{ detail.portfolio.holdings.length }} 檔｜委託 {{ detail.orders.length }} 筆｜成交 {{ detail.trades.length }} 筆</p>
@@ -126,14 +132,16 @@ export const AdminStatsPage = {
     return { from, to, list, money, pct };
   },
   template: `
-    <div><h2>全站交易統計</h2>
+    <div><h1>全站交易統計</h1>
       <form class="form-row" @submit.prevent="list.reload()">
         <label>從 <input type="date" v-model="from"></label><label>到 <input type="date" v-model="to"></label><button>查詢</button></form>
       <ErrorBox :error="list.error.value" />
-      <table v-if="list.data.value"><thead><tr><th>證券</th><th>委託數</th><th>成交數</th><th>委託成交率</th><th>成交股數</th></tr></thead>
-        <tbody><tr v-for="s in list.data.value" :key="s.security_id">
-          <td>{{ s.security_id }} {{ s.security_name }}</td><td>{{ money(s.order_count) }}</td><td>{{ money(s.filled_count) }}</td>
-          <td>{{ pct(s.fill_rate === null ? null : s.fill_rate * 100) }}</td><td>{{ money(s.filled_shares) }}</td></tr></tbody></table>
+      <TableScroll v-if="list.data.value" label="全站交易統計表">
+        <table><thead><tr><th>證券</th><th>委託數</th><th>成交數</th><th>委託成交率</th><th>成交股數</th></tr></thead>
+          <tbody><tr v-for="s in list.data.value" :key="s.security_id">
+            <td>{{ s.security_id }} {{ s.security_name }}</td><td>{{ money(s.order_count) }}</td><td>{{ money(s.filled_count) }}</td>
+            <td>{{ pct(s.fill_rate === null ? null : s.fill_rate * 100) }}</td><td>{{ money(s.filled_shares) }}</td></tr></tbody></table>
+      </TableScroll>
     </div>`,
 };
 
@@ -141,15 +149,17 @@ export const AdminSettlementPage = {
   components: { ErrorBox },
   setup() { return { list: useLoader(() => api.admin.settlementRuns()), dt, money }; },
   template: `
-    <div><h2>每日自動結算紀錄</h2>
+    <div><h1>每日自動結算紀錄</h1>
       <p class="muted">每個交易日 15:00 系統自動抓取當日行情一次並結算，無手動操作。</p>
       <ErrorBox :error="list.error.value" />
-      <table v-if="list.data.value"><thead><tr><th>交易日</th><th>狀態</th><th>開始</th><th>結束</th>
-        <th>匯入行情</th><th>成交</th><th>失效</th><th>訊息</th></tr></thead>
-        <tbody><tr v-for="r in list.data.value" :key="r.trade_date">
-          <td>{{ r.trade_date }}</td><td>{{ r.status }}</td><td>{{ dt(r.started_at) }}</td><td>{{ dt(r.finished_at) }}</td>
-          <td>{{ money(r.price_rows) }}</td><td>{{ money(r.filled_count) }}</td><td>{{ money(r.expired_count) }}</td>
-          <td>{{ r.message || '' }}</td></tr>
-          <tr v-if="!list.data.value.length"><td colspan="8" class="muted">尚無紀錄</td></tr></tbody></table>
+      <TableScroll v-if="list.data.value" label="自動結算紀錄表">
+        <table><thead><tr><th>交易日</th><th>狀態</th><th>開始</th><th>結束</th>
+          <th>匯入行情</th><th>成交</th><th>失效</th><th>訊息</th></tr></thead>
+          <tbody><tr v-for="r in list.data.value" :key="r.trade_date">
+            <td>{{ r.trade_date }}</td><td>{{ r.status }}</td><td>{{ dt(r.started_at) }}</td><td>{{ dt(r.finished_at) }}</td>
+            <td>{{ money(r.price_rows) }}</td><td>{{ money(r.filled_count) }}</td><td>{{ money(r.expired_count) }}</td>
+            <td>{{ r.message || '' }}</td></tr>
+            <tr v-if="!list.data.value.length"><td colspan="8" class="muted">尚無紀錄</td></tr></tbody></table>
+      </TableScroll>
     </div>`,
 };
