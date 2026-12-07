@@ -13,8 +13,11 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+from app.constants import OrderExpiryReason
 
 Side = Literal["買", "賣"]
 OrderStatus = Literal["待成交", "已成交", "已取消", "已失效"]
@@ -159,7 +162,7 @@ class OrderCreateIn(BaseModel):
 
 
 class OrderOut(BaseModel):
-    order_id: int
+    order_id: UUID
     security_id: str
     security_name: str
     side: Side
@@ -168,11 +171,12 @@ class OrderOut(BaseModel):
     submit_time: datetime
     belong_date: date
     status: OrderStatus
+    expiry_reason: Optional[OrderExpiryReason] = None
 
 
 class TradeOut(BaseModel):
     trade_id: int
-    order_id: int
+    order_id: UUID
     security_id: str
     security_name: str
     side: Side

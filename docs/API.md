@@ -33,19 +33,20 @@
 
 `UNAUTHENTICATED` `FORBIDDEN` `BAD_CREDENTIALS` `USER_EXISTS` `NOT_FOUND` `NOT_IMPLEMENTED`
 `SETTLING` `CALENDAR_MISSING` `ACCOUNT_FROZEN` `SECURITY_DISABLED` `NO_PRICE` `PRICE_OUT_OF_RANGE`
-`INSUFFICIENT_CASH` `INSUFFICIENT_SHARES` `NOT_CANCELLABLE` `DUPLICATE` `HAS_PENDING_ORDERS`
+`INSUFFICIENT_CASH` `INSUFFICIENT_SHARES` `NOT_CANCELLABLE` `DUPLICATE`
+`INVALID_STATUS` `PAST_DATE` `INVALID_CATEGORY` `CALENDAR_CHANGED`
 
 ---
 
 ## 端點總表
 
-圖例：✅ 框架已實作　🚧 stub（回 501，等負責模組完成）
+圖例：✅ 已實作　🚧 stub（回 501，等負責模組完成）
 
 ### Auth（公開／任何登入者）
 
 | 方法 | 路徑 | 說明 | Request | Response | 狀態 |
 |---|---|---|---|---|---|
-| POST | `/api/auth/register` | 註冊 User 並配發 1,000,000 元 | `RegisterIn` | `TokenOut` 201 | ✅ |
+| POST | `/api/auth/register` | 建立 User 並配發 1,000,000 元，完成後可登入 | `RegisterIn` | `UserOut` 201 | ✅ |
 | POST | `/api/auth/login` | 登入（寫一筆 login 行為紀錄） | `LoginIn` | `TokenOut` | ✅ |
 | GET | `/api/auth/me` | 目前使用者 | — | `UserOut` | ✅ |
 | POST | `/api/auth/password` | 修改密碼 | `ChangePasswordIn` | `OkOut` | ✅ |
@@ -65,6 +66,7 @@
 |---|---|---|---|---|
 | GET | `/api/securities?q=&limit=` | 搜尋啟用中的證券（寫 search 行為紀錄） | `SecurityOut[]` | 🚧 |
 | GET | `/api/securities/quotes?ids=2330,0050` | 多檔最新行情 | `QuoteOut[]` | 🚧 |
+| GET | `/api/securities/top-volume` | 最新匯入交易日的成交股數前 10 名（啟用證券） | `QuoteOut[]` | ✅ |
 | GET | `/api/securities/{id}/quote` | 單檔最新行情（寫 view_security 行為紀錄） | `QuoteOut` | 🚧 |
 | GET | `/api/securities/{id}/history?from=&to=` | 歷史行情，新到舊，預設 90 天 | `PriceBarOut[]` | 🚧 |
 | GET | `/api/securities/{id}/order-rule` | 歸屬日、參考價、±10% 區間 | `OrderRuleOut` | ✅ |
@@ -76,37 +78,43 @@
 
 | 方法 | 路徑 | Request | Response | 狀態 |
 |---|---|---|---|---|
-| GET | `/api/watchlist` | — | `QuoteOut[]` | 🚧 |
-| POST | `/api/watchlist` | `{"security_id": "2330"}` | `OkOut` 201 | 🚧 |
-| DELETE | `/api/watchlist/{id}` | — | `OkOut` | 🚧 |
+| GET | `/api/watchlist` | — | `QuoteOut[]` | ✅ |
+| POST | `/api/watchlist` | `{"security_id": "2330"}` | `OkOut` 201 | ✅ |
+| DELETE | `/api/watchlist/{id}` | — | `OkOut` | ✅ |
 
 ### 交易（User）— 模組 B（委託）、模組 C（帳務）
 
 | 方法 | 路徑 | 說明 | Request | Response | 狀態 |
 |---|---|---|---|---|---|
-| POST | `/api/orders` | 限價下單 | `OrderCreateIn` | `OrderOut` 201 | 🚧 B |
-| POST | `/api/orders/{order_id}/cancel` | 取消待成交委託 | — | `OrderOut` | 🚧 B |
-| GET | `/api/orders?status=` | 我的委託 | — | `OrderOut[]` | 🚧 B |
-| GET | `/api/trades` | 我的成交（含費用、收付金額） | — | `TradeOut[]` | 🚧 C |
+| POST | `/api/orders` | 限價下單 | `OrderCreateIn` | `OrderOut` 201 | ✅ |
+| POST | `/api/orders/{order_id}/cancel` | 取消待成交委託 | — | `OrderOut` | ✅ |
+| GET | `/api/orders?status=` | 我的委託 | — | `OrderOut[]` | ✅ |
+| GET | `/api/trades` | 我的成交（含費用、收付金額） | — | `TradeOut[]` | ✅ |
 | GET | `/api/account` | 可用／凍結現金、帳戶狀態 | — | `AccountOut` | ✅ |
-| GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | 🚧 C |
+| GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | ✅ |
+
+`OrderOut.order_id` 和 `TradeOut.order_id` 都是同一筆委託的 UUID 字串。取消委託時，將此 UUID 帶入 `/api/orders/{order_id}/cancel`。資料庫使用 `orders.order_uid` 保存此識別碼。
+
+`OrderOut.expiry_reason` 為結算記錄的失效代碼或 `null`。允許的代碼是 `ACCOUNT_FROZEN`、`SECURITY_DISABLED`、`NO_DAILY_PRICE`、`PRICE_NOT_MET`、`SETTLEMENT_ERROR`。舊失效委託可以為 `null`。各代碼的判定與顯示文字見 [委託失效原因](order-expiry-reason.md)。
 
 ### Admin — 模組 C
 
 | 方法 | 路徑 | 說明 | 狀態 |
 |---|---|---|---|
-| GET | `/api/admin/securities?q=` | 全部證券（含停用） | 🚧 |
-| POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | 🚧 |
-| PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | 🚧 |
-| GET | `/api/admin/calendar?from=&to=` | 交易日曆 | 🚧 |
-| PUT | `/api/admin/calendar` | 登錄休市日 `CalendarDayIn` | 🚧 |
-| GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | 🚧 |
-| PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | 🚧 |
-| GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | 🚧 |
-| GET | `/api/admin/users/{id}/orders` | 任一使用者委託（共用 B 的 service） | 🚧 |
-| GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | 🚧 |
-| GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | 🚧 |
+| GET | `/api/admin/securities?q=` | 全部證券（含停用） | ✅ |
+| POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | ✅ |
+| PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | ✅ |
+| GET | `/api/admin/calendar?from=&to=` | 交易日曆 | ✅ |
+| PUT | `/api/admin/calendar` | 設定未來日期是否交易。設為休市會將待成交委託順延至下一個交易日 | ✅ |
+| GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | ✅ |
+| PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | ✅ |
+| GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | ✅ |
+| GET | `/api/admin/users/{id}/orders` | 任一使用者委託（共用 B 的 service） | ✅ |
+| GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | ✅ |
+| GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | ✅ |
 | GET | `/api/admin/settlement-runs` | 每日 15:00 自動結算紀錄（唯讀） | ✅ |
+
+設定休市時只更新待成交委託的 `belong_date`，並保留原本的價格、股數與凍結。若有待成交委託但找不到已登錄的下一個交易日，回傳 `CALENDAR_MISSING`，日曆與委託都維持原值。
 
 > 沒有「刪除使用者」與「手動匯入／結算」端點，這是刻意的設計（計畫書 v2、v3）。
 
@@ -119,9 +127,9 @@
 { "security_id": "2330", "side": "買", "price": "1050.00", "quantity": 100 }
 
 // OrderOut
-{ "order_id": 1, "security_id": "2330", "security_name": "台積電", "side": "買",
+{ "order_id": "c77012fb-216a-4ba0-84b5-f1ce77d8459a", "security_id": "2330", "security_name": "台積電", "side": "買",
   "price": "1050.00", "quantity": 100, "submit_time": "2026-11-19T10:15:00",
-  "belong_date": "2026-11-19", "status": "待成交" }
+  "belong_date": "2026-11-19", "status": "待成交", "expiry_reason": null }
 
 // QuoteOut  (open_price = real open; prev_close = previous day's close, base of change)
 { "security_id": "2330", "security_name": "台積電", "category_name": "普通股",

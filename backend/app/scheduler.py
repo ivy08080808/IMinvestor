@@ -2,8 +2,8 @@
 
 Runs inside the FastAPI process. Start only ONE backend process with
 ``SCHEDULER_ENABLED=1``; extra copies (e.g. a second instance for testing)
-should set it to 0. Even if two run, SETTLEMENT_RUN's claim keeps the daily
-job exactly-once.
+should set it to 0. A database advisory lock prevents concurrent settlement
+for the same trading day.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from app import jobs
+from app import clock, jobs
 from app.constants import TIMEZONE
 from app.db import connection
 from app.errors import NotImplementedYet
@@ -49,17 +49,17 @@ def start() -> None:
     if _scheduler is not None:
         return
     sched = BackgroundScheduler(timezone=TIMEZONE)
-    # The one daily fetch + settlement (plan v2: fully automatic, 15:00 only).
-    sched.add_job(jobs.daily_job, CronTrigger(day_of_week="mon-fri", hour=15, minute=0,
-                                              timezone=TIMEZONE),
+    # The first eligible run starts at 15:00. Check again for unfinished days
+    # every five minutes, including after a restart or during a holiday.
+    sched.add_job(jobs.catch_up, CronTrigger(minute="*/5", timezone=TIMEZONE),
                   id="daily_import_and_settle", max_instances=1, coalesce=True,
-                  misfire_grace_time=3600)
+                  next_run_time=clock.now())
     sched.add_job(_sync_securities_job, CronTrigger(hour=6, minute=0, timezone=TIMEZONE),
                   id="sync_securities", max_instances=1, coalesce=True)
     sched.add_job(_sync_holidays_job, CronTrigger(day_of_week="mon", hour=6, minute=10,
                                                   timezone=TIMEZONE),
-                  id="sync_holidays", max_instances=1, coalesce=True)
-    sched.add_job(jobs.catch_up, id="startup_catch_up")      # runs once, immediately
+                  id="sync_holidays", max_instances=1, coalesce=True,
+                  next_run_time=clock.now())
     sched.start()
     _scheduler = sched
     log.info("scheduler started")

@@ -1,55 +1,152 @@
-"""Daily settlement of pending orders. Owner: 模組 B 交易核心.
-
-Called ONLY by ``app.jobs.run_for_date`` after the day's prices have been
-imported. There is no manual trigger (plan v2: fully automatic at 15:00).
-"""
+"""Settle pending orders after the automatic job has imported daily prices."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import date
+from typing import Any, Dict, Optional
 
 import psycopg
 
-from app.errors import NotImplementedYet
-from app.services import OWNER_B
+from app import clock, fees
+from app.constants import (
+    ACCOUNT_FROZEN, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SECURITY_DISABLED, SIDE_BUY,
+    OrderExpiryReason,
+)
+from app.services.order_service import _release_freeze
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class SettleResult:
-    """Counts written into SETTLEMENT_RUN."""
+    """Counts for the orders handled by this attempt."""
 
     filled: int
     expired: int
 
 
 def settle_day(conn: psycopg.Connection, d: date) -> SettleResult:
-    """Settle every order with ``belong_date = d`` and status '待成交'.
+    """Settle each pending order in its own transaction."""
+    rows = conn.execute(
+        """SELECT order_id FROM orders WHERE belong_date = %s AND status = %s
+           ORDER BY order_id""",
+        (d, ORDER_PENDING),
+    ).fetchall()
+    filled = expired = 0
+    for row in rows:
+        order_id = row["order_id"]
+        try:
+            with conn.transaction():
+                result = _settle_one(conn, order_id, d)
+        except Exception:
+            log.exception("Settlement failed for order %s", order_id)
+            try:
+                # At this point the failed fill has rolled back completely.
+                with conn.transaction():
+                    result = _expire_if_pending(conn, order_id)
+            except Exception:
+                log.exception("Could not expire order %s", order_id)
+                result = "skipped"
+        filled += result == "filled"
+        expired += result == "expired"
+    return SettleResult(filled=filled, expired=expired)
 
-    Algorithm (plan §5.2), complexity O(K log N) for K pending orders:
 
-    1. ``ids = SELECT order_id FROM orders WHERE belong_date = d AND status = '待成交'
-       ORDER BY order_id`` (uses idx_orders_pending_belong).
-    2. For EACH id, a separate ``with conn.transaction():`` so one failure only
-       rolls back that order (report: "任一步驟失敗則該筆回復"):
+def _lock_pending(conn: psycopg.Connection, order_id: int) -> Optional[Dict[str, Any]]:
+    """Read the current order state after acquiring its row lock."""
+    order = conn.execute(
+        """SELECT order_id, user_id, security_id, side, price, quantity, status
+           FROM orders WHERE order_id = %s FOR UPDATE""",
+        (order_id,),
+    ).fetchone()
+    return order if order is not None and order["status"] == ORDER_PENDING else None
 
-       a. ``SELECT ... FROM orders WHERE order_id = :id FOR UPDATE``; skip if the
-          status is no longer '待成交' (a cancel won the lock).
-       b. Lock ACCOUNT, then HOLDING (lock order ORDERS -> ACCOUNT -> HOLDING).
-       c. Expire (status '已失效', release freeze) when: account '凍結',
-          security '停用', or no DAILY_PRICE row for (security, d).
-       d. Fill condition: buy ``price > low_price``; sell ``price < high_price``
-          (equal does NOT fill). Fill price = order price, whole quantity.
-       e. Buy fill: frozen_cash -= fees.buy_freeze_amount(...);
-          holding.average_cost = fees.new_average_cost(...); quantity += qty
-          (INSERT holding row if absent). TRADE.realized_profit = NULL.
-          Sell fill: holding.quantity -= qty, frozen_quantity -= qty;
-          available_cash += fees.sell_credit(...);
-          TRADE.realized_profit = fees.realized_profit(...).
-          ``INSERT INTO trade (order_id, realized_profit, trade_time = clock.now())``;
-          order status '已成交'.
-       f. Not filled: status '已失效', release the freeze.
-    3. Return the counts. If a transaction raises, log it, count the order as
-       expired in a fresh transaction, and continue with the next order.
-    """
-    raise NotImplementedYet("盤後結算", OWNER_B)
+
+def _expire(conn: psycopg.Connection, order: Dict[str, Any], reason: OrderExpiryReason) -> str:
+    """Release the reservation and record why the locked order expired."""
+    _release_freeze(conn, order, order["user_id"])
+    conn.execute(
+        "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
+        (ORDER_EXPIRED, reason.value, order["order_id"]),
+    )
+    return "expired"
+
+
+def _expire_if_pending(conn: psycopg.Connection, order_id: int) -> str:
+    """Recheck pending status after a failed settlement transaction."""
+    order = _lock_pending(conn, order_id)
+    return "skipped" if order is None else _expire(conn, order, OrderExpiryReason.SETTLEMENT_ERROR)
+
+
+def _settle_one(conn: psycopg.Connection, order_id: int, d: date) -> str:
+    """Lock order, account, then holding as needed and settle atomically."""
+    order = _lock_pending(conn, order_id)
+    if order is None:
+        return "skipped"
+    uid, sid = order["user_id"], order["security_id"]
+    account = conn.execute("SELECT status FROM account WHERE user_id = %s FOR UPDATE", (uid,)).fetchone()
+    security = conn.execute(
+        """SELECT s.status, c.tax_rate FROM security s JOIN security_category c USING (category_id)
+           WHERE s.security_id = %s""",
+        (sid,),
+    ).fetchone()
+    bar = conn.execute(
+        "SELECT high_price, low_price FROM daily_price WHERE security_id = %s AND trade_date = %s",
+        (sid, d),
+    ).fetchone()
+    if account["status"] == ACCOUNT_FROZEN:
+        return _expire(conn, order, OrderExpiryReason.ACCOUNT_FROZEN)
+    if security["status"] == SECURITY_DISABLED:
+        return _expire(conn, order, OrderExpiryReason.SECURITY_DISABLED)
+    if bar is None:
+        return _expire(conn, order, OrderExpiryReason.NO_DAILY_PRICE)
+
+    price, qty = order["price"], order["quantity"]
+    buy = order["side"] == SIDE_BUY
+    crosses = price > bar["low_price"] if buy else price < bar["high_price"]
+    if not crosses:
+        return _expire(conn, order, OrderExpiryReason.PRICE_NOT_MET)
+
+    now = clock.now()
+    if buy:
+        conn.execute(
+            """INSERT INTO holding (user_id, security_id, updated_at) VALUES (%s, %s, %s)
+               ON CONFLICT (user_id, security_id) DO NOTHING""",
+            (uid, sid, now),
+        )
+    holding = conn.execute(
+        """SELECT quantity, average_cost FROM holding
+           WHERE user_id = %s AND security_id = %s FOR UPDATE""",
+        (uid, sid),
+    ).fetchone()
+
+    profit = None
+    if buy:
+        need = fees.buy_freeze_amount(price, qty)
+        avg = fees.new_average_cost(holding["average_cost"], holding["quantity"], price, qty)
+        conn.execute("UPDATE account SET frozen_cash = frozen_cash - %s WHERE user_id = %s", (need, uid))
+        conn.execute(
+            """UPDATE holding SET quantity = quantity + %s, average_cost = %s, updated_at = %s
+               WHERE user_id = %s AND security_id = %s""",
+            (qty, avg, now, uid, sid),
+        )
+    else:
+        tax_rate = security["tax_rate"]
+        profit = fees.realized_profit(price, qty, tax_rate, holding["average_cost"])
+        credit = fees.sell_credit(price, qty, tax_rate)
+        conn.execute(
+            """UPDATE holding SET quantity = quantity - %s,
+               frozen_quantity = frozen_quantity - %s, updated_at = %s
+               WHERE user_id = %s AND security_id = %s""",
+            (qty, qty, now, uid, sid),
+        )
+        conn.execute("UPDATE account SET available_cash = available_cash + %s WHERE user_id = %s", (credit, uid))
+
+    conn.execute(
+        "INSERT INTO trade (order_id, realized_profit, trade_time) VALUES (%s, %s, %s)",
+        (order_id, profit, now),
+    )
+    conn.execute("UPDATE orders SET status = %s WHERE order_id = %s", (ORDER_FILLED, order_id))
+    return "filled"

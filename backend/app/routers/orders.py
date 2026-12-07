@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import List, Optional
+from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, Query
@@ -24,7 +25,7 @@ def place_order(body: OrderCreateIn, user: CurrentUser = Depends(require_user),
 
 
 @router.post("/orders/{order_id}/cancel", response_model=OrderOut)
-def cancel_order(order_id: int, user: CurrentUser = Depends(require_user),
+def cancel_order(order_id: UUID, user: CurrentUser = Depends(require_user),
                  conn: psycopg.Connection = Depends(get_conn)) -> dict:
     """Cancel a pending order."""
     return order_service.cancel_order(conn, user.user_id, order_id)

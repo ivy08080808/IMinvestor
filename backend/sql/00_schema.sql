@@ -114,6 +114,8 @@ CREATE TABLE watchlist (
 -- ---------------------------------------------------------------------
 CREATE TABLE orders (
     order_id     bigserial      PRIMARY KEY,
+    order_uid    uuid           NOT NULL DEFAULT gen_random_uuid()
+                                CONSTRAINT orders_order_uid_key UNIQUE,
     user_id      bigint         NOT NULL
                  REFERENCES account (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
     security_id  varchar(10)    NOT NULL
@@ -125,7 +127,17 @@ CREATE TABLE orders (
     belong_date  date           NOT NULL
                  REFERENCES trading_calendar (calendar_date) ON DELETE RESTRICT ON UPDATE CASCADE,
     status       varchar(10)    NOT NULL DEFAULT '待成交'
-                 CHECK (status IN ('待成交', '已成交', '已取消', '已失效'))
+                 CHECK (status IN ('待成交', '已成交', '已取消', '已失效')),
+    expiry_reason text,
+    CONSTRAINT orders_expiry_reason_check CHECK (
+        expiry_reason IS NULL OR (
+            status = '已失效'
+            AND expiry_reason IN (
+                'ACCOUNT_FROZEN', 'SECURITY_DISABLED', 'NO_DAILY_PRICE',
+                'PRICE_NOT_MET', 'SETTLEMENT_ERROR'
+            )
+        )
+    )
 );
 
 -- ---------------------------------------------------------------------
@@ -142,11 +154,8 @@ CREATE TABLE trade (
 -- ---------------------------------------------------------------------
 -- SETTLEMENT_RUN  (added in implementation; not in the proposal)
 -- One row per trading day processed by the automatic 15:00 job.
--- Why it exists: "has day d been settled?" cannot be derived from
--- DAILY_PRICE alone, because a failed 15:00 fetch leaves d without prices
--- forever (orders then expire per report rules). The row is also the
--- idempotency guard: INSERT ... ON CONFLICT DO NOTHING ensures each day is
--- processed exactly once even if several workers start the job.
+-- Prices can be present before settlement finishes. A failed run is kept
+-- here until a retry finishes, and an advisory lock serializes attempts.
 -- ---------------------------------------------------------------------
 CREATE TABLE settlement_run (
     trade_date      date          PRIMARY KEY
@@ -154,7 +163,7 @@ CREATE TABLE settlement_run (
     status          varchar(10)   NOT NULL CHECK (status IN ('執行中', '完成', '失敗')),
     started_at      timestamp     NOT NULL,
     finished_at     timestamp,
-    price_rows      integer       NOT NULL DEFAULT 0,     -- DAILY_PRICE rows imported
+    price_rows      integer       NOT NULL DEFAULT 0,     -- DAILY_PRICE rows available for the day
     filled_count    integer       NOT NULL DEFAULT 0,     -- orders -> 已成交
     expired_count   integer       NOT NULL DEFAULT 0,     -- orders -> 已失效
     message         text

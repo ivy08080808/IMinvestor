@@ -1,28 +1,15 @@
-"""The automatic 15:00 job: import the day's prices once, then settle (framework-owned).
-
-Flow for trading day d (plan §4.3)::
-
-    claim SETTLEMENT_RUN(d) ──> crawler.prices.import_daily_prices(d)  [模組 A]
-                           └──> services.settlement.settle_day(d)       [模組 B]
-                           └──> SETTLEMENT_RUN(d).status = 完成 / 失敗
-
-* Exactly once per day: the claim is ``INSERT ... ON CONFLICT DO NOTHING``.
-  A row stuck in 執行中 for > 30 min (process crashed) may be re-claimed.
-* If the price import fails, settlement still runs: securities without a price
-  row for d are treated as suspended and their orders expire (report rule).
-* No manual trigger exists anywhere in the system.
-"""
+"""Import market prices and settle each due trading day automatically."""
 
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
-from typing import List, Optional
+from datetime import date, datetime
+from typing import List
 
 import psycopg
 
 from app import clock, market
-from app.constants import RUN_DONE, RUN_FAILED, RUN_RUNNING, SETTLEMENT_TIME
+from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, RUN_DONE, RUN_FAILED, RUN_RUNNING
 from app.db import connection
 from app.errors import NotImplementedYet
 from app.services import settlement
@@ -30,11 +17,11 @@ from crawler import prices
 
 log = logging.getLogger(__name__)
 
-STALE_AFTER = timedelta(minutes=30)
+SETTLEMENT_LOCK_NAMESPACE = 1
 
 
 def _claim(conn: psycopg.Connection, d: date, now: datetime) -> bool:
-    """Atomically claim day ``d``; return False if it is done or running elsewhere."""
+    """Start a run while holding its advisory lock, including after a crash."""
     with conn.transaction():
         conn.execute(
             """
@@ -50,109 +37,128 @@ def _claim(conn: psycopg.Connection, d: date, now: datetime) -> bool:
             ON CONFLICT (trade_date) DO UPDATE
                 SET status = EXCLUDED.status, started_at = EXCLUDED.started_at,
                     finished_at = NULL, message = NULL
-                WHERE settlement_run.status = %(running)s
-                  AND settlement_run.started_at < %(stale)s
+                WHERE settlement_run.status <> %(done)s
+                   OR NOT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(d)s)
+                   OR EXISTS (SELECT 1 FROM orders WHERE belong_date = %(d)s AND status = %(pending)s)
             RETURNING trade_date
             """,
-            {"d": d, "running": RUN_RUNNING, "now": now, "stale": now - STALE_AFTER},
+            {"d": d, "running": RUN_RUNNING, "now": now, "done": RUN_DONE, "pending": ORDER_PENDING},
         ).fetchone()
     return row is not None
 
 
 def _describe(exc: Exception) -> str:
-    """Human-readable error text for SETTLEMENT_RUN.message."""
     return exc.message if isinstance(exc, NotImplementedYet) else str(exc)
 
 
+def _price_count(conn: psycopg.Connection, d: date) -> int:
+    return conn.execute("SELECT COUNT(*) AS n FROM daily_price WHERE trade_date = %s", (d,)).fetchone()["n"]
+
+
+def _settle_claimed_day(conn: psycopg.Connection, d: date) -> None:
+    price_rows = 0
+    stage = "行情匯入"
+    message = None
+    try:
+        price_rows = _price_count(conn, d)
+        if not price_rows:
+            prices.import_daily_prices(conn, d)
+            price_rows = _price_count(conn, d)
+        if not price_rows:
+            raise prices.DailyPricesUnavailable(f"{d}：資料庫沒有當日可用行情。")
+
+        stage = "結算"
+        settlement.settle_day(conn, d)
+    except Exception as exc:  # Record the failure so the scheduler can retry.
+        message = f"{stage}失敗：{_describe(exc)}"
+        log.warning("%s: %s", d, message)
+
+    with conn.transaction():
+        counts = conn.execute(
+            """
+            SELECT COUNT(*) FILTER (WHERE status = %(filled)s) AS filled,
+                   COUNT(*) FILTER (WHERE status = %(expired)s) AS expired,
+                   COUNT(*) FILTER (WHERE status = %(pending)s) AS pending
+            FROM orders WHERE belong_date = %(d)s
+            """,
+            {"d": d, "filled": ORDER_FILLED, "expired": ORDER_EXPIRED, "pending": ORDER_PENDING},
+        ).fetchone()
+        if message is None and counts["pending"]:
+            message = f"結算未完成：尚有 {counts['pending']} 筆待成交委託。"
+        status = RUN_DONE if message is None else RUN_FAILED
+        conn.execute(
+            """
+            UPDATE settlement_run
+            SET status = %s, finished_at = %s, price_rows = %s,
+                filled_count = %s, expired_count = %s, message = %s
+            WHERE trade_date = %s
+            """,
+            (status, clock.now(), price_rows, counts["filled"], counts["expired"], message, d),
+        )
+    log.info("settlement %s: %s (prices=%s filled=%s expired=%s)",
+             d, status, price_rows, counts["filled"], counts["expired"])
+
+
 def run_for_date(d: date) -> None:
-    """Import prices for ``d`` and settle its orders, recording the outcome."""
+    """Import and settle one day, allowing only one worker to process it at a time."""
     with connection() as conn:
-        if not _claim(conn, d, clock.now()):
-            log.info("settlement for %s already done or running; skip", d)
+        # A session lock survives the individual order transactions and is
+        # released by PostgreSQL if the worker loses its connection.
+        lock = (SETTLEMENT_LOCK_NAMESPACE, d.toordinal())
+        locked = conn.execute("SELECT pg_try_advisory_lock(%s, %s) AS locked", lock).fetchone()["locked"]
+        if not locked:
             return
-
-        # A stub module (NotImplementedYet) is recorded like any other failure,
-        # so the day still finishes and the market leaves SETTLING. To re-run a
-        # day during development: DELETE FROM settlement_run WHERE trade_date = ...
-        status, messages, price_rows, filled, expired = RUN_DONE, [], 0, 0, 0
         try:
-            price_rows = prices.import_daily_prices(conn, d)
-        except Exception as exc:  # noqa: BLE001 - recorded, settlement continues
-            log.warning("price import failed for %s: %s", d, exc)
-            messages.append(f"行情匯入失敗：{_describe(exc)}")
-
-        try:
-            result = settlement.settle_day(conn, d)
-            filled, expired = result.filled, result.expired
-        except Exception as exc:  # noqa: BLE001
-            log.warning("settlement failed for %s: %s", d, exc)
-            status = RUN_FAILED
-            messages.append(f"結算失敗：{_describe(exc)}")
-
-        with conn.transaction():
-            conn.execute(
-                """
-                UPDATE settlement_run
-                SET status = %s, finished_at = %s, price_rows = %s,
-                    filled_count = %s, expired_count = %s, message = %s
-                WHERE trade_date = %s
-                """,
-                (status, clock.now(), price_rows, filled, expired,
-                 "；".join(messages) or None, d),
-            )
-        log.info("settlement %s: %s (prices=%s filled=%s expired=%s)",
-                 d, status, price_rows, filled, expired)
-
-
-def daily_job() -> None:
-    """Scheduler entry point, fired at 15:00 Asia/Taipei on weekdays."""
-    d = clock.today()
-    with connection() as conn:
-        if not market.is_trading_day(conn, d):
-            log.info("%s is not a trading day; nothing to do", d)
-            return
-    run_for_date(d)
+            if _claim(conn, d, clock.now()):
+                _settle_claimed_day(conn, d)
+        finally:
+            try:
+                conn.execute("SELECT pg_advisory_unlock(%s, %s)", lock)
+            except psycopg.Error:
+                conn.close()  # Never return a connection holding a session lock to the pool.
+                raise
 
 
 def _due_days(conn: psycopg.Connection, now: datetime) -> List[date]:
-    """Trading days whose 15:00 has passed but which have no finished run."""
-    today = now.date()
-    if market.is_trading_day(conn, today) and now.time() >= SETTLEMENT_TIME:
-        last_due: Optional[date] = today
-    else:
-        row = conn.execute(
-            """
-            SELECT MAX(calendar_date) AS d FROM trading_calendar
-            WHERE calendar_date < %s AND is_trading_day
-            """,
-            (today,),
-        ).fetchone()
-        last_due = row["d"] if row else None
+    """Find gaps and unfinished runs after the initial historical backfill."""
+    last_due = market.latest_due_trade_date(conn, now)
     if last_due is None:
         return []
 
-    last_run = conn.execute("SELECT MAX(trade_date) AS d FROM settlement_run").fetchone()["d"]
-    if last_run is None:
-        # First start after installation: history came from the backfill,
-        # so only the most recent due day needs the automatic job.
-        return [last_due]
     rows = conn.execute(
         """
-        SELECT calendar_date AS d FROM trading_calendar
-        WHERE is_trading_day AND calendar_date > %s AND calendar_date <= %s
-        UNION
-        SELECT trade_date FROM settlement_run WHERE status = %s
-        ORDER BY 1
+        WITH first_run AS (
+            SELECT MIN(trade_date) AS d FROM settlement_run
+        ), backfill_end AS (
+            SELECT MAX(trade_date) AS d FROM daily_price
+            WHERE trade_date < COALESCE((SELECT d FROM first_run), %(last_due)s)
+        ), candidates AS (
+            SELECT %(last_due)s::date AS d
+            UNION
+            SELECT calendar_date FROM trading_calendar
+            WHERE is_trading_day AND calendar_date <= %(last_due)s
+              AND ((SELECT d FROM backfill_end) < calendar_date
+                   OR ((SELECT d FROM backfill_end) IS NULL AND (SELECT d FROM first_run) IS NOT NULL))
+            UNION
+            SELECT trade_date FROM settlement_run WHERE trade_date <= %(last_due)s AND status <> %(done)s
+            UNION
+            SELECT belong_date FROM orders WHERE belong_date <= %(last_due)s AND status = %(pending)s
+        )
+        SELECT candidates.d FROM candidates
+        LEFT JOIN settlement_run AS run ON run.trade_date = candidates.d
+        WHERE run.status IS DISTINCT FROM %(done)s
+           OR NOT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = candidates.d)
+           OR EXISTS (SELECT 1 FROM orders WHERE belong_date = candidates.d AND status = %(pending)s)
+        ORDER BY candidates.d
         """,
-        (last_run, last_due, RUN_RUNNING),
+        {"last_due": last_due, "done": RUN_DONE, "pending": ORDER_PENDING},
     ).fetchall()
-    return [r["d"] for r in rows]
+    return [row["d"] for row in rows]
 
 
 def catch_up() -> None:
-    """On startup, run the job for days missed while the server was down."""
+    """Run due settlements in date order, including the 15:00 run and retries."""
     with connection() as conn:
         days = _due_days(conn, clock.now())
     for d in days:
-        log.info("catch-up settlement for %s", d)
         run_for_date(d)

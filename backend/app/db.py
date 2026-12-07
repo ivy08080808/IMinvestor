@@ -91,7 +91,7 @@ def mongo() -> Optional[Database]:
     global _mongo_client
     try:
         if _mongo_client is None:
-            _mongo_client = MongoClient(settings.mongo_url, serverSelectionTimeoutMS=500)
+            _mongo_client = MongoClient(settings.mongo_url, serverSelectionTimeoutMS=5000)
             _mongo_client.admin.command("ping")
         return _mongo_client[settings.mongo_db]
     except Exception as exc:  # noqa: BLE001 - any failure means "no Mongo"

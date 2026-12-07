@@ -35,6 +35,7 @@ export const StatusBar = {
     }
     onMounted(() => { poll(); timer = setInterval(poll, POLL_MS); });
     onUnmounted(() => clearInterval(timer));
+    watch(() => market.refreshRequest, poll);
     const s = computed(() => market.status);
     const phaseClass = computed(() => s.value ? PHASE_CLASS[s.value.phase] : '');
     return { s, err, phaseClass, auth, market, money, dt };
@@ -89,7 +90,11 @@ export const OrderPanel = {
       } catch (e) { ruleErr.value = e; }
     }
     onMounted(loadRule);
-    watch(() => market.status && market.status.phase, loadRule);   // phase change -> new belong date
+    watch([
+      () => market.status?.phase,
+      () => market.status?.can_place_order,
+      () => market.status?.order_belong_date,
+    ], loadRule);
 
     const estimate = computed(() => {
       if (!px.value || !qty.value || side.value !== SIDE.BUY) return null;
@@ -104,6 +109,7 @@ export const OrderPanel = {
           price: String(px.value), quantity: Number(qty.value),
         });
         okMsg.value = `委託 #${o.order_id} 已送出，歸屬 ${o.belong_date}，將於該日 15:00 自動結算。`;
+        market.refreshRequest += 1;
         emit('placed', o);
       } catch (e) { submitErr.value = e; }
       busy.value = false;

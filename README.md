@@ -26,7 +26,52 @@ docs/             API 規格、開發約定、分工
 backup/           資料庫備份（pg_dump / mongodump）
 ```
 
-## 安裝
+## 助教驗收（使用雲端資料庫）
+
+網站和 API 在驗收電腦上啟動。FastAPI 依專案根目錄的 `.env` 連到 Neon PostgreSQL 和 MongoDB Atlas。GitHub 提供程式碼和本機設定範例，雲端連線字串與驗收帳密由組員另外提供。
+
+### 1. 設定連線
+
+在專案根目錄執行以下指令。如果已經有 `.env`，請直接編輯原檔。
+
+```bash
+cp -n .env.example .env
+```
+
+在 `.env` 內填入組員提供的 Neon 與 Atlas 連線字串，並停用這台電腦的自動排程。
+
+```dotenv
+DATABASE_URL=<Neon PostgreSQL 連線字串>
+MONGO_URL=<MongoDB Atlas 連線字串>
+MONGO_DB=iminvestor
+SCHEDULER_ENABLED=0
+JWT_SECRET=<這台電腦專用的隨機字串>
+```
+
+可用 `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'` 產生 `JWT_SECRET`。`.env` 已列在 `.gitignore` 中。
+
+### 2. 啟動網站與 API
+
+在第一個終端機，從專案根目錄啟動後端。
+
+```bash
+python3 -m venv backend/.venv
+backend/.venv/bin/python -m pip install -r backend/requirements.txt
+cd backend
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+在第二個終端機，從專案根目錄啟動前端。
+
+```bash
+python3 -m http.server 5173 --bind 127.0.0.1 --directory frontend
+```
+
+打開 <http://localhost:5173>，用組員提供的驗收帳號登入。可先開「行情」查詢 `2330`，再依帳號權限驗收使用者功能或管理員的「統計」。使用網站註冊、下單等操作會寫入這套共用的雲端資料庫。
+
+雲端資料庫已建好。請跳過下方本機安裝流程的 `init_db`、`backfill` 和 `pytest`。`init_db` 會重建資料表，`pytest` 請在隔離的測試資料庫執行。
+
+## 本機開發安裝
 
 ### 1. 需求
 
@@ -69,7 +114,7 @@ cd backend && .venv/bin/uvicorn app.main:app --port 8000
 ```
 
 - `init_db` 會**重建所有資料表**並建立預設 Admin（帳密見 `.env` 的 `ADMIN_USERNAME` / `ADMIN_PASSWORD`）。
-- `backfill` 只在安裝時執行一次；之後每天的行情由 15:00 自動排程取得。
+- `backfill` 只在安裝時執行一次。之後排程於每個交易日 15:00 開始匯入，啟動時及每 5 分鐘補跑漏掉或失敗的日期。當日已有行情時，重試會沿用資料庫中的行情。
 - API 文件：<http://localhost:8000/docs>
 
 ### 4. 前端
@@ -78,7 +123,7 @@ cd backend && .venv/bin/uvicorn app.main:app --port 8000
 cd frontend && python3 -m http.server 5173
 ```
 
-開啟 <http://localhost:5173>。要展示併行控制時，開兩個瀏覽器視窗（或一般＋無痕）同時操作。
+開啟 <http://localhost:5173>。登入狀態以分頁為單位，重新整理會保留該分頁的帳號。要測試多帳號或併行操作，可開兩個分頁各自登入。從共用登入狀態的舊版更新時，各分頁需要重新登入。
 
 ### 5. 測試
 
@@ -86,10 +131,22 @@ cd frontend && python3 -m http.server 5173
 cd backend && .venv/bin/python -m pytest
 ```
 
+## 更新既有資料庫
+
+以 `orders` 所有者在專案根目錄執行增量遷移，再啟動新版後端。
+
+```bash
+psql -h localhost -U iminvestor -d iminvestor -v ON_ERROR_STOP=1 \
+  -f backend/sql/migrations/0001_order_expiry_reason.sql \
+  -f backend/sql/migrations/0002_order_uid.sql
+```
+
+遷移可以重複執行，並保留帳號和交易資料。新安裝的 `init_db` 已包含這兩個欄位。遷移為既有委託補上隨機 UUID，保留原有成交關聯。[失效原因資料字典](docs/order-expiry-reason.md)
+
 ## 使用說明（簡短示例）
 
-1. 註冊帳號 → 自動取得 1,000,000 元虛擬資金。
-2. 「行情」搜尋 `2330` → 進入個股頁，查看最新與歷史行情（開盤、最高、最低、收盤、成交量）；**漲跌以昨收（參考價，前一交易日收盤價）為基準**。
+1. 註冊帳號後登入，即可使用 1,000,000 元虛擬資金。
+2. 「行情」首頁顯示最新匯入交易日的成交量前 10 名。搜尋 `2330` 可進入個股頁，查看最新與歷史行情（開盤、最高、最低、收盤、成交量）；**漲跌以昨收（參考價，前一交易日收盤價）為基準**。
 3. 在下單面板輸入價格（需在參考價 ±10% 內，參考價＝歸屬日前一交易日收盤價）與股數 → 送出。頂部狀態列顯示這筆委託的**歸屬交易日**。
 4. 歸屬日 15:00，系統自動匯入當日行情並結算：買單「委託價 > 當日最低價」、賣單「委託價 < 當日最高價」即成交。
 5. 「庫存」查看未實現損益與總資產；「委託」「成交／資金」查看明細。
@@ -105,3 +162,5 @@ cd backend && .venv/bin/python -m pytest
 | 15:00 起至結算完成 | 結算中 | 暫停下單 |
 | 結算完成後 | 盤後 | 下一交易日 |
 | 非交易日 | 休市 | 下一交易日 |
+
+最近到期的交易日若仍缺少行情或尚未完成結算，會暫停下單，直到排程補跑成功。
