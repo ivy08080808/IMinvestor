@@ -199,7 +199,17 @@ p { margin: 0 0 12px; }
 .market-search button { flex: 0 0 auto; }
 .market-results { padding: 0; overflow: hidden; }
 .market-results .table-scroll { border: 0; border-radius: 0; box-shadow: none; }
-.results-heading { padding: 16px 18px 9px; }
+.results-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 58px;
+  padding: 8px 18px;
+}
+.results-heading h2 { margin: 0; }
+.market-loading { margin: 0; padding: 4px 18px 12px; color: var(--muted); font-size: 13px; }
 .market-note { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
 .market-results > .error-box { margin: 10px 18px 16px; }
 

@@ -65,6 +65,7 @@
 |---|---|---|---|---|
 | GET | `/api/securities?q=&limit=` | 搜尋啟用中的證券（寫 search 行為紀錄） | `SecurityOut[]` | 🚧 |
 | GET | `/api/securities/quotes?ids=2330,0050` | 多檔最新行情 | `QuoteOut[]` | 🚧 |
+| GET | `/api/securities/top-volume` | 最近已匯入交易日成交量最高的 10 檔啟用證券 | `QuoteOut[]` | ✅ |
 | GET | `/api/securities/{id}/quote` | 單檔最新行情（寫 view_security 行為紀錄） | `QuoteOut` | 🚧 |
 | GET | `/api/securities/{id}/history?from=&to=` | 歷史行情，新到舊，預設 90 天 | `PriceBarOut[]` | 🚧 |
 | GET | `/api/securities/{id}/order-rule` | 歸屬日、參考價、±10% 區間 | `OrderRuleOut` | ✅ |

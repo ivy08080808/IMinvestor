@@ -78,6 +78,38 @@ def get_quotes(conn: psycopg.Connection, security_ids: List[str]) -> List[Dict[s
     return sorted(rows, key=lambda r: order.get(r["security_id"], len(order)))
 
 
+def get_top_volume_quotes(conn: psycopg.Connection) -> List[Dict[str, Any]]:
+    """Rank up to ten active securities by shares traded on the latest imported date."""
+    return conn.execute(
+        """
+        WITH ranked AS (
+            SELECT p.security_id, s.security_name, s.category_id, p.trade_date,
+                   p.open_price, p.high_price, p.low_price, p.close_price, p.volume
+            FROM daily_price p
+            JOIN security s USING (security_id)
+            WHERE p.trade_date = (SELECT MAX(trade_date) FROM daily_price)
+              AND s.status = %s
+            ORDER BY p.volume DESC, p.security_id
+            LIMIT 10
+        )
+        SELECT r.security_id, r.security_name, c.category_name,
+               r.trade_date, previous.close_price AS prev_close, r.open_price,
+               r.high_price, r.low_price, r.close_price, r.volume,
+               r.close_price - previous.close_price AS change,
+               ROUND((r.close_price - previous.close_price) / previous.close_price * 100, 2) AS change_pct
+        FROM ranked r
+        JOIN security_category c USING (category_id)
+        LEFT JOIN LATERAL (
+            SELECT close_price FROM daily_price
+            WHERE security_id = r.security_id AND trade_date < r.trade_date
+            ORDER BY trade_date DESC LIMIT 1
+        ) previous ON true
+        ORDER BY r.volume DESC, r.security_id
+        """,
+        (SECURITY_ACTIVE,),
+    ).fetchall()
+
+
 def get_history(
     conn: psycopg.Connection, security_id: str, date_from: date, date_to: date
 ) -> List[Dict[str, Any]]:

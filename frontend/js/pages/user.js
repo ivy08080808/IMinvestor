@@ -87,17 +87,21 @@ export const MarketPage = {
   components: { ErrorBox, MarketSummary, QuoteTable },
   setup() {
     const q = ref('');
-    const searched = ref(false);
-    const { data: rows, error, loading, reload } = useLoader(async (query) => {
-      const secs = await api.searchSecurities(query);
-      return secs.length ? api.quotes(secs.map(s => s.security_id)) : [];
-    }, { immediate: false });
+    const { data: result, error, loading, reload } = useLoader(async (query = '') => {
+      if (!query) return { query, rows: await api.topVolume() };
+      const securities = await api.searchSecurities(query);
+      const rows = securities.length ? await api.quotes(securities.map(s => s.security_id)) : [];
+      return { query, rows };
+    });
     function search() {
       if (loading.value) return;
-      searched.value = true;
       return reload(q.value.trim());
     }
-    return { q, rows, error, loading, searched, search, auth };
+    function resetSearch() {
+      q.value = '';
+      return search();
+    }
+    return { q, result, error, loading, search, resetSearch, auth };
   },
   template: `
     <div>
@@ -111,11 +115,14 @@ export const MarketPage = {
       </section>
       <MarketSummary v-if="auth.user?.role === 'User'" />
       <section class="card market-results" aria-labelledby="quote-results-title">
-        <h2 id="quote-results-title" class="results-heading">{{ searched ? '搜尋結果' : '最新行情' }}</h2>
+        <div class="results-heading">
+          <h2 id="quote-results-title">{{ result?.query ? '搜尋結果' : '成交量前 10 名' }}</h2>
+          <button v-if="result?.query" class="button-quiet" :disabled="loading" @click="resetSearch">回到前 10 名</button>
+        </div>
         <ErrorBox :error="error" />
-        <p v-if="loading" class="empty-state" role="status">載入行情中…</p>
-        <QuoteTable v-else-if="!error" :rows="rows"
-          :empty-message="searched ? '找不到符合條件的證券。' : '輸入代號或名稱即可查詢，例如 2330、台積、0050。'" />
+        <p v-if="loading" class="market-loading" role="status">載入行情中…</p>
+        <QuoteTable v-if="result" :rows="result.rows"
+          :empty-message="result.query ? '找不到符合條件的證券。' : '目前沒有可顯示的行情。'" />
       </section>
       <p class="market-note">漲跌以昨收（參考價）為基準。行情於每個交易日 15:00 自動更新。</p>
     </div>`,

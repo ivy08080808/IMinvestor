@@ -53,6 +53,7 @@ export const api = {
   // securities & quotes
   searchSecurities: (q, limit = 20) => request('GET', '/api/securities', { query: { q, limit } }),
   quotes: (ids) => request('GET', '/api/securities/quotes', { query: { ids: ids.join(',') } }),
+  topVolume: () => request('GET', '/api/securities/top-volume'),
   quote: (id) => request('GET', `/api/securities/${encodeURIComponent(id)}/quote`),
   history: (id, from, to) => request('GET', `/api/securities/${encodeURIComponent(id)}/history`, { query: { from, to } }),
   orderRule: (id) => request('GET', `/api/securities/${encodeURIComponent(id)}/order-rule`),
