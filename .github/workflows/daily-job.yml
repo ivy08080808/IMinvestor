@@ -1,0 +1,85 @@
+name: daily-job
+
+# 每個交易日自動：抓收盤價 + 結算（含補跑漏掉或失敗的日子）、同步證券清單、同步休市日。
+# 取代「某一台本機後端開排程」。排程只會在 main 分支上的這個檔案執行。
+# 需要在 GitHub → Settings → Secrets and variables → Actions 新增一個 Secret：
+#   DATABASE_URL（Neon 直連字串）
+
+on:
+  schedule:
+    - cron: "5,35 7-9 * * 1-5"   # 台北平日 15:05 起每 30 分鐘，到 17:35：抓價 + 結算 + 補跑
+    - cron: "0 22 * * *"         # 台北 06:00（每天）：同步證券清單
+    - cron: "10 22 * * 0"        # 台北週一 06:10：同步休市日
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "要跑哪一個"
+        type: choice
+        default: daily
+        options: [daily, securities, holidays]
+
+concurrency:
+  group: iminvestor-daily-job
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      TZ: Asia/Taipei
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: pip install -r requirements.txt
+
+      - name: 決定要跑哪一個
+        id: pick
+        run: |
+          case "${{ github.event.schedule }}" in
+            "0 22 * * *")   echo "job=securities" >> "$GITHUB_OUTPUT" ;;
+            "10 22 * * 0")  echo "job=holidays" >> "$GITHUB_OUTPUT" ;;
+            "")             echo "job=${{ github.event.inputs.job || 'daily' }}" >> "$GITHUB_OUTPUT" ;;
+            *)              echo "job=daily" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: 抓收盤價並結算（補跑漏掉或失敗的交易日）
+        if: steps.pick.outputs.job == 'daily'
+        run: python -c "import logging; logging.basicConfig(level=logging.INFO); from app import jobs; jobs.catch_up()"
+
+      - name: 同步證券清單
+        if: steps.pick.outputs.job == 'securities'
+        run: |
+          python - <<'PY'
+          import logging
+          logging.basicConfig(level=logging.INFO)
+          from app.db import connection
+          from crawler import securities
+          with connection() as conn:
+              print("new securities:", securities.sync_securities(conn))
+          PY
+
+      - name: 同步休市日
+        if: steps.pick.outputs.job == 'holidays'
+        run: |
+          python - <<'PY'
+          import logging
+          logging.basicConfig(level=logging.INFO)
+          from app.db import connection
+          from crawler import holidays
+          with connection() as conn:
+              print("holiday rows:", holidays.sync_holidays(conn))
+          PY
