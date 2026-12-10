@@ -2,7 +2,7 @@
 import { ref, computed, watch } from '../vue.js';
 import { api } from '../api.js';
 import { auth, market } from '../store.js';
-import { useLoader } from '../useLoader.js';
+import { useLoader, usePagedLoader } from '../useLoader.js';
 import { ErrorBox, MarketSummary, OrderPanel, OrderReference } from '../components.js';
 import { ORDER_STATUS } from '../constants.js';
 import { money, price, pct, signed, trendClass, dt, isoDate } from '../format.js';
@@ -54,18 +54,20 @@ const QuoteTable = {
   props: {
     rows: Array,
     removable: Boolean,
+    resetKey: Object,
     emptyMessage: { type: String, default: '沒有資料' },
   },
   emits: ['remove'],
   setup() { return fmt; },
   template: `
-    <TableScroll v-if="rows?.length" :label="removable ? '自選股行情' : '股票行情'">
+    <TableScroll v-if="rows?.length" :rows="rows" :reset-key="resetKey"
+      :label="removable ? '自選股行情' : '股票行情'" v-slot="{ rows: pageRows }">
       <table>
         <thead><tr><th>代號</th><th>名稱</th><th>收盤</th><th>幅度</th><th>漲跌</th><th>日期</th>
           <th>昨收(參考價)</th><th>開盤</th><th>最高</th><th>最低</th><th>成交量</th>
           <th v-if="removable" aria-label="管理自選股"></th></tr></thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.security_id">
+          <tr v-for="r in pageRows" :key="r.security_id">
             <td><a :href="'#/security/' + r.security_id">{{ r.security_id }}</a></td>
             <td>{{ r.security_name }}</td>
             <td class="table-price">{{ price(r.close_price) }}</td>
@@ -121,7 +123,7 @@ export const MarketPage = {
         </div>
         <ErrorBox :error="error" />
         <p v-if="loading" class="market-loading" role="status">載入行情中…</p>
-        <QuoteTable v-if="result" :rows="result.rows"
+        <QuoteTable v-if="result" :rows="result.rows" :reset-key="result"
           :empty-message="result.query ? '找不到符合條件的證券。' : '目前沒有可顯示的行情。'" />
       </section>
       <p class="market-note">漲跌以昨收（參考價）為基準。行情於每個交易日 15:00 自動更新。</p>
@@ -136,7 +138,11 @@ export const SecurityPage = {
     const today = new Date();
     const from = ref(isoDate(new Date(today.getTime() - 90 * 864e5)));
     const to = ref(isoDate(today));
-    const history = useLoader(() => api.history(props.id, from.value, to.value));
+    const history = useLoader(async () => {
+      const start = from.value;
+      const end = to.value;
+      return { rows: await api.history(props.id, start, end), range: start + '/' + end };
+    });
     const watchMsg = ref(''); const watchErr = ref(null);
     async function addWatch() {
       watchErr.value = null;
@@ -182,10 +188,11 @@ export const SecurityPage = {
             <button type="submit">查詢</button>
           </form>
           <ErrorBox :error="history.error.value" />
-          <TableScroll v-if="history.data.value?.length" label="歷史行情表">
+          <TableScroll v-if="history.data.value?.rows.length" label="歷史行情表"
+            :rows="history.data.value.rows" :reset-key="history.data.value.range" v-slot="{ rows }">
             <table>
               <thead><tr><th>日期</th><th>昨收(參考價)</th><th>開盤</th><th>最高</th><th>最低</th><th>收盤</th><th>漲跌</th><th>幅度</th><th>成交量</th></tr></thead>
-              <tbody><tr v-for="b in history.data.value" :key="b.trade_date">
+              <tbody><tr v-for="b in rows" :key="b.trade_date">
                 <td>{{ b.trade_date }}</td><td>{{ price(b.prev_close) }}</td><td>{{ price(b.open_price) }}</td><td>{{ price(b.high_price) }}</td>
                 <td>{{ price(b.low_price) }}</td><td>{{ price(b.close_price) }}</td>
                 <td :class="trendClass(b.change)">{{ signed(b.change) }}</td><td :class="trendClass(b.change)">{{ pct(b.change_pct) }}</td>
@@ -219,14 +226,15 @@ export const OrdersPage = {
   components: { ErrorBox, OrderReference },
   setup() {
     const status = ref('');
-    const list = useLoader(() => api.orders(status.value || undefined));
+    const list = usePagedLoader((limit, offset, filter) => api.orders(filter, limit, offset));
     const error = ref(null);
     async function cancel(o) {
       error.value = null;
-      try { await api.cancelOrder(o.order_id); list.reload(); } catch (e) { error.value = e; list.reload(); }
+      try { await api.cancelOrder(o.order_id); } catch (e) { error.value = e; }
+      await list.refresh();
     }
-    watch(status, () => list.reload());
-    watch(() => market.tick, () => list.reload());   // see settlement results / other window
+    watch(status, filter => list.search(filter || undefined));
+    watch(() => market.tick, () => list.refresh());   // see settlement results / other window
     return { status, list, cancel, error, ORDER_STATUS, ...fmt };
   },
   template: `
@@ -234,33 +242,39 @@ export const OrdersPage = {
       <div class="form-row"><select v-model="status" aria-label="委託狀態"><option value="">全部狀態</option>
         <option v-for="s in ORDER_STATUS" :key="s" :value="s">{{ s }}</option></select></div>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
-      <TableScroll v-if="list.data.value" label="委託紀錄表">
+      <TableScroll v-if="list.data.value" label="委託紀錄表" :remote-page="list.data.value"
+        :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
         <table><thead><tr><th>委託編號</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
           <th>送出時間</th><th>歸屬日</th><th>狀態</th><th></th></tr></thead>
-          <tbody><tr v-for="o in list.data.value" :key="o.order_id">
+          <tbody><tr v-for="o in rows" :key="o.order_id">
             <td><OrderReference :value="o.order_id" /></td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
             <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td>
             <td>{{ o.belong_date }}</td><td>{{ o.status }}</td>
-            <td><button v-if="o.status==='待成交'" class="link" @click="cancel(o)">取消</button></td></tr></tbody></table>
+            <td><button v-if="o.status==='待成交'" class="link" @click="cancel(o)">取消</button></td></tr>
+            <tr v-if="!rows.length"><td colspan="9" class="muted">沒有符合的委託</td></tr>
+          </tbody></table>
       </TableScroll>
     </div>`,
 };
 
 export const TradesPage = {
   components: { ErrorBox },
-  setup() { return { list: useLoader(() => api.trades()), ...fmt }; },
+  setup() { return { list: usePagedLoader((limit, offset) => api.trades(limit, offset)), ...fmt }; },
   template: `
     <div><h1>成交紀錄／資金明細</h1>
       <ErrorBox :error="list.error.value" />
-      <TableScroll v-if="list.data.value" label="成交與資金明細表">
+      <TableScroll v-if="list.data.value" label="成交與資金明細表" :remote-page="list.data.value"
+        :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
         <table><thead><tr><th>成交時間</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
           <th>成交金額</th><th>手續費</th><th>交易稅</th><th>收付金額</th><th>已實現損益</th></tr></thead>
-          <tbody><tr v-for="t in list.data.value" :key="t.trade_id">
+          <tbody><tr v-for="t in rows" :key="t.trade_id">
             <td>{{ dt(t.trade_time) }}</td><td>{{ t.security_id }} {{ t.security_name }}</td><td>{{ t.side }}</td>
             <td>{{ price(t.price) }}</td><td>{{ money(t.quantity) }}</td><td>{{ money(t.amount, 2) }}</td>
             <td>{{ money(t.fee) }}</td><td>{{ money(t.tax) }}</td>
             <td :class="trendClass(t.net_amount)">{{ signed(t.net_amount) }}</td>
-            <td :class="trendClass(t.realized_profit)">{{ signed(t.realized_profit) }}</td></tr></tbody></table>
+            <td :class="trendClass(t.realized_profit)">{{ signed(t.realized_profit) }}</td></tr>
+            <tr v-if="!rows.length"><td colspan="10" class="muted">尚無成交紀錄</td></tr>
+          </tbody></table>
       </TableScroll>
     </div>`,
 };
@@ -282,10 +296,10 @@ export const PortfolioPage = {
           <div class="kpi"><small>凍結現金</small><b>{{ money(p.data.value.frozen_cash) }}</b></div>
           <div class="kpi"><small>持股市值</small><b>{{ money(p.data.value.holdings_value) }}</b></div>
         </div>
-        <TableScroll label="持股與損益表">
+        <TableScroll label="持股與損益表" :rows="p.data.value.holdings" v-slot="{ rows }">
           <table><thead><tr><th>證券</th><th>股數</th><th>凍結</th><th>平均成本</th><th>現價</th><th>市值</th>
             <th>未實現損益</th><th>報酬率</th><th>今日損益</th></tr></thead>
-            <tbody><tr v-for="h in p.data.value.holdings" :key="h.security_id">
+            <tbody><tr v-for="h in rows" :key="h.security_id">
               <td><a :href="'#/security/' + h.security_id">{{ h.security_id }} {{ h.security_name }}</a></td>
               <td>{{ money(h.quantity) }}</td><td>{{ money(h.frozen_quantity) }}</td><td>{{ money(h.average_cost, 4) }}</td>
               <td>{{ price(h.current_price) }}</td><td>{{ money(h.market_value) }}</td>

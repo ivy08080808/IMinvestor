@@ -2,7 +2,7 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from './vue.js';
 import { api } from './api.js';
 import { auth, market } from './store.js';
-import { useLoader } from './useLoader.js';
+import { PAGE_SIZE, useLoader } from './useLoader.js';
 import { POLL_MS } from './config.js';
 import { PHASE_CLASS, SIDE } from './constants.js';
 import { money, price, dt, shortOrderId } from './format.js';
@@ -17,9 +17,44 @@ export const ErrorBox = {
 };
 
 export const TableScroll = {
-  props: { label: { type: String, required: true } },
+  props: {
+    label: { type: String, required: true },
+    rows: { type: Array, default: () => [] },
+    remotePage: Object,
+    loading: Boolean,
+    resetKey: [String, Object],
+  },
+  emits: ['change-page'],
+  setup(props, { emit }) {
+    const localPage = ref(1);
+    const pageCount = computed(() => Math.max(1, Math.ceil(props.rows.length / PAGE_SIZE)));
+    const page = computed(() => props.remotePage?.page ?? localPage.value);
+    const hasNext = computed(() => props.remotePage?.hasNext ?? (localPage.value < pageCount.value));
+    const visibleRows = computed(() => {
+      if (props.remotePage) return props.remotePage.rows;
+      const offset = (localPage.value - 1) * PAGE_SIZE;
+      return props.rows.slice(offset, offset + PAGE_SIZE);
+    });
+
+    watch(() => props.resetKey, () => { localPage.value = 1; });
+    watch(pageCount, count => { localPage.value = Math.min(localPage.value, count); });
+
+    function goTo(nextPage) {
+      if (props.remotePage) emit('change-page', nextPage);
+      else localPage.value = nextPage;
+    }
+
+    return { page, hasNext, visibleRows, goTo };
+  },
   template: `
-    <div class="table-scroll" role="region" :aria-label="label" tabindex="0"><slot /></div>`,
+    <div class="table-scroll" role="region" :aria-label="label" :aria-busy="loading" tabindex="0">
+      <slot :rows="visibleRows" />
+    </div>
+    <nav v-if="page > 1 || hasNext" class="table-pagination" :aria-label="label + '分頁'">
+      <button type="button" class="button-quiet" :disabled="loading || page === 1" @click="goTo(page - 1)">上一頁</button>
+      <span aria-live="polite">第 {{ page }} 頁</span>
+      <button type="button" class="button-quiet" :disabled="loading || !hasNext" @click="goTo(page + 1)">下一頁</button>
+    </nav>`,
 };
 
 export const OrderReference = {

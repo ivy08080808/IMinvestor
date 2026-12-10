@@ -276,6 +276,7 @@ button:disabled { opacity: .57; cursor: not-allowed; }
 button.link, .button-quiet { background: transparent; color: var(--accent); }
 button.link { min-height: 30px; padding: 4px 6px; }
 .button-quiet { white-space: nowrap; padding: 5px 8px; min-height: 34px; }
+.table-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin: 8px 0; color: var(--muted); font-size: 13px; }
 button.link:hover:not(:disabled), .button-quiet:hover:not(:disabled) { color: var(--accent-hover); background: var(--accent-soft); }
 button.small { min-height: 34px; padding: 4px 10px; font-size: 13px; }
 .order-reference { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
