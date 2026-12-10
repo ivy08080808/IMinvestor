@@ -12,8 +12,9 @@ P&L is computed at query time and never stored (report §1.1.1 (五)):
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import psycopg
 
@@ -84,9 +85,10 @@ def get_portfolio(conn: psycopg.Connection, user_id: int) -> Dict[str, Any]:
 
 
 def list_trades(
-    conn: psycopg.Connection, user_id: int, limit: int = 50, offset: int = 0
+    conn: psycopg.Connection, user_id: int, limit: int = 50, offset: int = 0,
+    *, date_from: Optional[date] = None, date_to: Optional[date] = None,
 ) -> List[Dict[str, Any]]:
-    """Trade history newest first (``TradeOut`` dicts).
+    """Trade history newest first, bounded by inclusive Taipei trade dates.
 
     TRADE stores only order_id / realized_profit / trade_time; price, quantity,
     side come from ORDERS, and amount / fee / tax are recomputed with ``app.fees``
@@ -98,9 +100,11 @@ def list_trades(
            FROM trade t JOIN orders o USING (order_id)
            JOIN security s ON s.security_id = o.security_id
            JOIN security_category c ON c.category_id = s.category_id
-           WHERE o.user_id = %s
-           ORDER BY t.trade_time DESC, t.trade_id DESC LIMIT %s OFFSET %s""",
-        (user_id, limit, offset),
+           WHERE o.user_id = %(uid)s
+             AND (%(date_from)s::date IS NULL OR t.trade_time >= %(date_from)s::date)
+             AND (%(date_to)s::date IS NULL OR t.trade_time < %(date_to)s::date + 1)
+           ORDER BY t.trade_time DESC, t.trade_id DESC LIMIT %(limit)s OFFSET %(offset)s""",
+        {"uid": user_id, "date_from": date_from, "date_to": date_to, "limit": limit, "offset": offset},
     ).fetchall()
     for row in rows:
         tax_rate = row.pop("tax_rate")

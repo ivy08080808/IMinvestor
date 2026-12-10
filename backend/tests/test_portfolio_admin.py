@@ -50,6 +50,31 @@ def test_trade_amounts_and_pagination(tdb):
     assert portfolio_service.list_trades(tdb, 1, limit=1, offset=1) == [purchase]
 
 
+def test_history_date_filters_include_both_endpoints_before_pagination(tdb):
+    orders = [place(tdb) for _ in range(4)]
+    add_bar(tdb)
+    assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(4, 0)
+    before = datetime(2031, 1, 2, 23, 59, 59, 999999)
+    start = datetime(2031, 1, 3)
+    end = datetime(2031, 1, 3, 23, 59, 59, 999999)
+    after = datetime(2031, 1, 4)
+    for order, submitted, traded in zip(orders, (before, start, end, after), (start, end, after, after)):
+        uid = order["order_id"]
+        tdb.execute("UPDATE orders SET submit_time = %s WHERE order_uid = %s", (submitted, uid))
+        tdb.execute(
+            """UPDATE trade t SET trade_time = %s FROM orders o
+               WHERE t.order_id = o.order_id AND o.order_uid = %s""", (traded, uid),
+        )
+
+    filtered_orders = order_service.list_orders(tdb, 1, limit=1, offset=1, date_from=FRI, date_to=FRI)
+    assert [row["order_id"] for row in filtered_orders] == [orders[1]["order_id"]]
+    assert len(order_service.list_orders(tdb, 1, date_from=FRI)) == 3
+    assert len(order_service.list_orders(tdb, 1, date_to=FRI)) == 3
+
+    filtered_trades = portfolio_service.list_trades(tdb, 1, date_from=FRI, date_to=FRI)
+    assert [row["order_id"] for row in filtered_trades] == [orders[1]["order_id"], orders[0]["order_id"]]
+
+
 def test_watchlist_add_hide_remove(tdb):
     watchlist_service.add(tdb, 1, "2330")
     watchlist_service.add(tdb, 1, "2330")

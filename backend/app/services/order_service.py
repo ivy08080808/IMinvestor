@@ -10,6 +10,7 @@ cancel / settlement. Use READ COMMITTED (default) + explicit FOR UPDATE.
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from uuid import UUID
@@ -147,8 +148,11 @@ def list_orders(
     status: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
+    *,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
 ) -> List[Dict[str, Any]]:
-    """List order history newest first, optionally filtered by owner and status."""
+    """List orders newest first, bounded by inclusive Taipei submission dates."""
     if status is not None and status not in (ORDER_PENDING, ORDER_FILLED, ORDER_CANCELLED, ORDER_EXPIRED):
         raise AppError("INVALID_STATUS", "無效的委託狀態。", 400)
     return conn.execute(
@@ -157,6 +161,9 @@ def list_orders(
            FROM orders o JOIN security s USING (security_id)
            WHERE (%(uid)s::bigint IS NULL OR o.user_id = %(uid)s)
              AND (%(status)s::text IS NULL OR o.status = %(status)s)
+             AND (%(date_from)s::date IS NULL OR o.submit_time >= %(date_from)s::date)
+             AND (%(date_to)s::date IS NULL OR o.submit_time < %(date_to)s::date + 1)
            ORDER BY o.submit_time DESC, o.order_id DESC LIMIT %(limit)s OFFSET %(offset)s""",
-        {"uid": user_id, "status": status, "limit": limit, "offset": offset},
+        {"uid": user_id, "status": status, "date_from": date_from, "date_to": date_to,
+         "limit": limit, "offset": offset},
     ).fetchall()
