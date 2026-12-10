@@ -1,11 +1,11 @@
 // Shared UI components: status bar (market clock), error box, order panel.
-import { ref, computed, watch, nextTick, onMounted, onUnmounted } from './vue.js';
+import { ref, computed, watch, onMounted, onUnmounted } from './vue.js';
 import { api } from './api.js';
 import { auth, market } from './store.js';
 import { PAGE_SIZE, useLoader } from './useLoader.js';
 import { POLL_MS } from './config.js';
 import { PHASE_CLASS, SIDE } from './constants.js';
-import { money, price, dt, shortOrderId } from './format.js';
+import { money, price, dt } from './format.js';
 
 export const ErrorBox = {
   props: { error: Object },
@@ -55,41 +55,6 @@ export const TableScroll = {
       <span aria-live="polite">第 {{ page }} 頁</span>
       <button type="button" class="button-quiet" :disabled="loading || !hasNext" @click="goTo(page + 1)">下一頁</button>
     </nav>`,
-};
-
-export const OrderReference = {
-  props: { value: { type: [String, Number], required: true } },
-  setup(props) {
-    const copied = ref(false);
-    const showFull = ref(false);
-    const fullField = ref(null);
-
-    async function copy() {
-      copied.value = false;
-      try {
-        await navigator.clipboard.writeText(String(props.value));
-        showFull.value = false;
-        copied.value = true;
-      } catch {
-        showFull.value = true;
-        await nextTick();
-        fullField.value?.focus();
-        fullField.value?.select();
-      }
-    }
-
-    return { shortOrderId, copied, showFull, fullField, copy };
-  },
-  template: `
-    <span class="order-reference">
-      <button type="button" class="order-reference-button" @click="copy"
-        :title="'複製完整委託編號 ' + value">
-        <code>{{ shortOrderId(value) }}</code>
-        <span class="order-reference-action" aria-live="polite">{{ copied ? '已複製' : '複製' }}</span>
-      </button>
-      <input v-if="showFull" ref="fullField" class="order-reference-full" type="text" readonly
-        :value="value" aria-label="完整委託編號">
-    </span>`,
 };
 
 export const MarketSummary = {
@@ -175,7 +140,7 @@ function estimateBuyFreeze(priceInCents, quantity) {
 }
 
 export const OrderPanel = {
-  components: { ErrorBox, OrderReference },
+  components: { ErrorBox },
   props: { securityId: String },
   emits: ['placed'],
   setup(props, { emit }) {
@@ -249,9 +214,7 @@ export const OrderPanel = {
         <button class="order-submit" type="submit" :disabled="busy || !rule.tradable">{{ busy ? '送出中…' : '送出委託' }}</button>
         <ErrorBox :error="submitErr" />
         <p class="success-box" v-if="submittedOrder" role="status">
-          <span aria-hidden="true">✓</span> 已送出委託
-          <OrderReference :value="submittedOrder.order_id" />
-          ，歸屬 {{ submittedOrder.belong_date }}，將於該日 15:00 自動結算。
+          <span aria-hidden="true">✓</span> 已送出委託，歸屬 {{ submittedOrder.belong_date }}，將於該日 15:00 自動結算。
         </p>
       </form>
     </section>`,

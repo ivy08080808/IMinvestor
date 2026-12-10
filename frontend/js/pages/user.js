@@ -3,7 +3,7 @@ import { ref, computed, watch } from '../vue.js';
 import { api } from '../api.js';
 import { auth, market } from '../store.js';
 import { useLoader, usePagedLoader } from '../useLoader.js';
-import { ErrorBox, MarketSummary, OrderPanel, OrderReference } from '../components.js';
+import { ErrorBox, MarketSummary, OrderPanel } from '../components.js';
 import { ORDER_STATUS } from '../constants.js';
 import { money, price, pct, signed, trendClass, dt, isoDate } from '../format.js';
 
@@ -222,46 +222,80 @@ export const WatchlistPage = {
     </div>`,
 };
 
+const HistoryDateFilter = {
+  props: { dateLabel: { type: String, required: true }, loading: Boolean },
+  emits: ['search'],
+  setup(_, { emit }) {
+    const from = ref('');
+    const to = ref('');
+    function search() {
+      emit('search', { from: from.value, to: to.value });
+    }
+    function clear() {
+      from.value = '';
+      to.value = '';
+      search();
+    }
+    return { from, to, search, clear };
+  },
+  template: `
+    <form class="form-row" :aria-label="dateLabel + '查詢'" @submit.prevent="search">
+      <slot />
+      <label>{{ dateLabel }}起日 <input type="date" v-model="from" :max="to || null"></label>
+      <label>{{ dateLabel }}迄日 <input type="date" v-model="to" :min="from || null"></label>
+      <button type="submit" :disabled="loading">查詢</button>
+      <button v-if="from || to" type="button" class="button-quiet" :disabled="loading" @click="clear">清除日期</button>
+    </form>`,
+};
+
 export const OrdersPage = {
-  components: { ErrorBox, OrderReference },
+  components: { ErrorBox, HistoryDateFilter },
   setup() {
     const status = ref('');
-    const list = usePagedLoader((limit, offset, filter) => api.orders(filter, limit, offset));
+    const dates = ref({});
+    const list = usePagedLoader((limit, offset, { status, dates }) => api.orders(status, limit, offset, dates), {});
     const error = ref(null);
+    function search(range) {
+      dates.value = range;
+      return list.search({ status: status.value, dates: range });
+    }
     async function cancel(o) {
       error.value = null;
       try { await api.cancelOrder(o.order_id); } catch (e) { error.value = e; }
       await list.refresh();
     }
-    watch(status, filter => list.search(filter || undefined));
+    watch(status, filter => list.search({ status: filter, dates: dates.value }));
     watch(() => market.tick, () => list.refresh());   // see settlement results / other window
-    return { status, list, cancel, error, ORDER_STATUS, ...fmt };
+    return { status, list, cancel, search, error, ORDER_STATUS, ...fmt };
   },
   template: `
     <div><h1>委託紀錄</h1>
-      <div class="form-row"><select v-model="status" aria-label="委託狀態"><option value="">全部狀態</option>
-        <option v-for="s in ORDER_STATUS" :key="s" :value="s">{{ s }}</option></select></div>
+      <HistoryDateFilter date-label="送出日期" :loading="list.loading.value" @search="search">
+        <label>委託狀態 <select v-model="status" aria-label="委託狀態"><option value="">全部狀態</option>
+          <option v-for="s in ORDER_STATUS" :key="s" :value="s">{{ s }}</option></select></label>
+      </HistoryDateFilter>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
       <TableScroll v-if="list.data.value" label="委託紀錄表" :remote-page="list.data.value"
         :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
-        <table><thead><tr><th>委託編號</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
+        <table><thead><tr><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
           <th>送出時間</th><th>歸屬日</th><th>狀態</th><th></th></tr></thead>
           <tbody><tr v-for="o in rows" :key="o.order_id">
-            <td><OrderReference :value="o.order_id" /></td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
+            <td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
             <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td>
             <td>{{ o.belong_date }}</td><td>{{ o.status }}</td>
             <td><button v-if="o.status==='待成交'" class="link" @click="cancel(o)">取消</button></td></tr>
-            <tr v-if="!rows.length"><td colspan="9" class="muted">沒有符合的委託</td></tr>
+            <tr v-if="!rows.length"><td colspan="8" class="muted">沒有符合的委託</td></tr>
           </tbody></table>
       </TableScroll>
     </div>`,
 };
 
 export const TradesPage = {
-  components: { ErrorBox },
-  setup() { return { list: usePagedLoader((limit, offset) => api.trades(limit, offset)), ...fmt }; },
+  components: { ErrorBox, HistoryDateFilter },
+  setup() { return { list: usePagedLoader((limit, offset, dates) => api.trades(limit, offset, dates)), ...fmt }; },
   template: `
     <div><h1>成交紀錄／資金明細</h1>
+      <HistoryDateFilter date-label="成交日期" :loading="list.loading.value" @search="list.search" />
       <ErrorBox :error="list.error.value" />
       <TableScroll v-if="list.data.value" label="成交與資金明細表" :remote-page="list.data.value"
         :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
@@ -273,7 +307,7 @@ export const TradesPage = {
             <td>{{ money(t.fee) }}</td><td>{{ money(t.tax) }}</td>
             <td :class="trendClass(t.net_amount)">{{ signed(t.net_amount) }}</td>
             <td :class="trendClass(t.realized_profit)">{{ signed(t.realized_profit) }}</td></tr>
-            <tr v-if="!rows.length"><td colspan="10" class="muted">尚無成交紀錄</td></tr>
+            <tr v-if="!rows.length"><td colspan="10" class="muted">沒有符合的成交紀錄</td></tr>
           </tbody></table>
       </TableScroll>
     </div>`,
