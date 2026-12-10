@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from psycopg.types.json import Jsonb
@@ -18,21 +18,8 @@ SQL_PATH = Path(__file__).resolve().parents[1] / "sql" / "analysis" / "a5_securi
 OUTPUT_COLUMNS = ("security_id", "security_name", "search_count", "view_count", "interest_count")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--days", type=int, default=7, help="days of events to include")
-    parser.add_argument("--limit", type=int, default=20, help="maximum securities to show")
-    args = parser.parse_args()
-    if args.days < 1 or args.limit < 1:
-        parser.error("--days and --limit must be positive integers")
-
-    db = mongo()
-    if db is None:
-        raise SystemExit("MongoDB is not reachable; check MONGO_URL")
-
-    # Use the same naive Taipei timestamps as the existing event writer.
-    until = clock.now()
-    since = until - timedelta(days=args.days)
+def aggregate_event_totals(db, since: datetime, until: datetime) -> list[dict]:
+    """Group existing events using the naive Taipei bounds used by the writer."""
     pipeline = [
         {"$match": {
             "ts": {"$gte": since, "$lt": until},
@@ -56,8 +43,23 @@ def main() -> None:
         }},
     ]
     with db[COLLECTION].aggregate(pipeline, allowDiskUse=True) as cursor:
-        event_totals = list(cursor)
+        return list(cursor)
 
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=7, help="days of events to include")
+    parser.add_argument("--limit", type=int, default=20, help="maximum securities to show")
+    args = parser.parse_args()
+    if args.days < 1 or args.limit < 1:
+        parser.error("--days and --limit must be positive integers")
+
+    db = mongo()
+    if db is None:
+        raise SystemExit("MongoDB is not reachable; check MONGO_URL")
+
+    until = clock.now()
+    event_totals = aggregate_event_totals(db, until - timedelta(days=args.days), until)
     with connect_direct() as conn:
         rows = conn.execute(SQL_PATH.read_text(encoding="utf-8"), (Jsonb(event_totals), args.limit))
         writer = csv.writer(sys.stdout)
