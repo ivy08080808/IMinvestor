@@ -93,6 +93,8 @@
 | GET | `/api/account` | 可用／凍結現金、帳戶狀態 | — | `AccountOut` | ✅ |
 | GET | `/api/portfolio` | 庫存、即時損益、總資產 | — | `PortfolioOut` | ✅ |
 
+`GET /api/orders` 與 `GET /api/trades` 可用 `from`、`to`（`YYYY-MM-DD`）篩選。兩端皆包含當天，省略任一端可查單邊日期。委託使用台北時間的送出日期，成交使用台北時間的成交日期。查詢先篩日期，再套用 `limit`、`offset`。
+
 `OrderOut.order_id` 和 `TradeOut.order_id` 都是同一筆委託的 UUID 字串。取消委託時，將此 UUID 帶入 `/api/orders/{order_id}/cancel`。資料庫使用 `orders.order_uid` 保存此識別碼。
 
 `OrderOut.expiry_reason` 為結算記錄的失效代碼或 `null`。允許的代碼是 `ACCOUNT_FROZEN`、`SECURITY_DISABLED`、`NO_DAILY_PRICE`、`PRICE_NOT_MET`、`SETTLEMENT_ERROR`。舊失效委託可以為 `null`。各代碼的判定與顯示文字見 [委託失效原因](order-expiry-reason.md)。
