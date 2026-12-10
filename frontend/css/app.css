@@ -278,6 +278,22 @@ button.link { min-height: 30px; padding: 4px 6px; }
 .button-quiet { white-space: nowrap; padding: 5px 8px; min-height: 34px; }
 button.link:hover:not(:disabled), .button-quiet:hover:not(:disabled) { color: var(--accent-hover); background: var(--accent-soft); }
 button.small { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+.order-reference { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.order-reference-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 29px;
+  padding: 3px 7px;
+  border-color: var(--border);
+  background: var(--panel);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.order-reference-button:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--control-border); }
+.order-reference-button code { font: 650 12px ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .025em; }
+.order-reference-action { min-width: 3em; font-size: 11px; color: var(--muted); }
+input.order-reference-full:not([type="radio"]) { min-height: 29px; width: 37ch; padding: 3px 7px; font-family: monospace; }
 .tabs { display: flex; gap: 5px; margin: 0 0 20px; padding: 4px; border-radius: 10px; background: var(--bg); }
 .tabs button { flex: 1; min-width: 0; color: var(--muted); background: transparent; }
 .tabs button:hover:not(:disabled) { color: var(--accent); background: var(--accent-soft); }
