@@ -3,7 +3,7 @@ import { ref, computed, watch } from '../vue.js';
 import { api } from '../api.js';
 import { auth, market } from '../store.js';
 import { useLoader } from '../useLoader.js';
-import { ErrorBox, OrderPanel } from '../components.js';
+import { ErrorBox, OrderPanel, OrderReference } from '../components.js';
 import { ORDER_STATUS, SIDE } from '../constants.js';
 import { money, price, pct, signed, trendClass, dt, isoDate } from '../format.js';
 
@@ -210,7 +210,7 @@ function expiryReason(order) {
 }
 
 export const OrdersPage = {
-  components: { ErrorBox },
+  components: { ErrorBox, OrderReference },
   setup() {
     const status = ref('');
     const list = useLoader(() => api.orders(status.value || undefined));
@@ -237,7 +237,7 @@ export const OrdersPage = {
       <table v-if="list.data.value"><thead><tr><th>委託編號</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
         <th>送出時間</th><th>歸屬日</th><th>狀態</th><th>失效原因</th><th></th></tr></thead>
         <tbody><tr v-for="o in list.data.value" :key="o.order_id">
-          <td class="order-id">{{ o.order_id }}</td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
+          <td><OrderReference :value="o.order_id" /></td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
           <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td>
           <td>{{ o.belong_date }}</td><td>{{ o.status }}</td><td>{{ expiryReason(o) }}</td>
           <td><button v-if="o.status==='待成交'" class="link" @click="cancel(o)">取消</button></td></tr></tbody></table>

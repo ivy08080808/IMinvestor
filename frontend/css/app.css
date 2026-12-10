@@ -32,7 +32,6 @@ table { width: 100%; border-collapse: collapse; background: var(--panel); border
         border-radius: 8px; overflow: hidden; display: block; overflow-x: auto; }
 th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
 th:first-child, td:first-child, td:nth-child(2) { text-align: left; }
-td.order-id { max-width: 19ch; white-space: normal; overflow-wrap: anywhere; }
 th { background: var(--bg); color: var(--muted); font-weight: 600; }
 .form-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .stack { display: flex; flex-direction: column; gap: 10px; } .stack label { display: flex; flex-direction: column; gap: 4px; }
@@ -41,6 +40,22 @@ button { padding: 6px 14px; border: none; border-radius: 6px; background: var(--
 button:disabled { opacity: .5; cursor: not-allowed; }
 button.link { background: none; color: var(--accent); padding: 0 4px; }
 button.small { font-size: 12px; padding: 3px 8px; vertical-align: middle; }
+.order-reference { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; vertical-align: middle; }
+.order-reference-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 29px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--accent);
+  white-space: nowrap;
+}
+.order-reference-button:hover { background: var(--bg); }
+.order-reference-button code { font: 650 12px ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing: .025em; }
+.order-reference-action { min-width: 3em; font-size: 11px; color: var(--muted); }
+input.order-reference-full { width: 37ch; max-width: 70vw; padding: 3px 7px; font-family: monospace; }
 .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
 .tabs button { background: var(--bg); color: var(--text); } .tabs button.active { background: var(--accent); color: #fff; }
 .up { color: var(--up); } .down { color: var(--down); }

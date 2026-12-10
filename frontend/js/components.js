@@ -1,10 +1,10 @@
 // Shared UI components: status bar (market clock), error box, order panel.
-import { ref, computed, watch, onMounted, onUnmounted } from './vue.js';
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from './vue.js';
 import { api } from './api.js';
 import { auth, market } from './store.js';
 import { POLL_MS } from './config.js';
 import { PHASE_CLASS, SIDE } from './constants.js';
-import { money, price, dt } from './format.js';
+import { money, price, dt, shortOrderId } from './format.js';
 
 export const ErrorBox = {
   props: { error: Object },
@@ -13,6 +13,41 @@ export const ErrorBox = {
 {{ error.message }}
       <small v-if="error.code && !error.notImplemented"> ({{ error.code }})</small>
     </div>`,
+};
+
+export const OrderReference = {
+  props: { value: { type: [String, Number], required: true } },
+  setup(props) {
+    const copied = ref(false);
+    const showFull = ref(false);
+    const fullField = ref(null);
+
+    async function copy() {
+      copied.value = false;
+      try {
+        await navigator.clipboard.writeText(String(props.value));
+        showFull.value = false;
+        copied.value = true;
+      } catch {
+        showFull.value = true;
+        await nextTick();
+        fullField.value?.focus();
+        fullField.value?.select();
+      }
+    }
+
+    return { shortOrderId, copied, showFull, fullField, copy };
+  },
+  template: `
+    <span class="order-reference">
+      <button type="button" class="order-reference-button" @click="copy"
+        :title="'複製完整委託編號 ' + value">
+        <code>{{ shortOrderId(value) }}</code>
+        <span class="order-reference-action" aria-live="polite">{{ copied ? '已複製' : '複製' }}</span>
+      </button>
+      <input v-if="showFull" ref="fullField" class="order-reference-full" type="text" readonly
+        :value="value" aria-label="完整委託編號">
+    </span>`,
 };
 
 // Top bar: Taipei time, market phase, belong date of a new order, cash summary.
@@ -69,7 +104,7 @@ function estimateBuyFreeze(p, q) {
 }
 
 export const OrderPanel = {
-  components: { ErrorBox },
+  components: { ErrorBox, OrderReference },
   props: { securityId: String },
   emits: ['placed'],
   setup(props, { emit }) {
@@ -79,7 +114,7 @@ export const OrderPanel = {
     const px = ref('');
     const qty = ref(1000);
     const submitErr = ref(null);
-    const okMsg = ref('');
+    const submittedOrder = ref(null);
     const busy = ref(false);
 
     async function loadRule() {
@@ -102,19 +137,19 @@ export const OrderPanel = {
     });
 
     async function submit() {
-      busy.value = true; submitErr.value = null; okMsg.value = '';
+      busy.value = true; submitErr.value = null; submittedOrder.value = null;
       try {
         const o = await api.placeOrder({
           security_id: props.securityId, side: side.value,
           price: String(px.value), quantity: Number(qty.value),
         });
-        okMsg.value = `委託 #${o.order_id} 已送出，歸屬 ${o.belong_date}，將於該日 15:00 自動結算。`;
+        submittedOrder.value = o;
         market.refreshRequest += 1;
         emit('placed', o);
       } catch (e) { submitErr.value = e; }
       busy.value = false;
     }
-    return { rule, ruleErr, side, px, qty, estimate, submit, submitErr, okMsg, busy, SIDE, price, money };
+    return { rule, ruleErr, side, px, qty, estimate, submit, submitErr, submittedOrder, busy, SIDE, price, money };
   },
   template: `
     <div class="card">
@@ -135,7 +170,10 @@ export const OrderPanel = {
         </div>
         <p class="muted" v-if="estimate !== null">預估凍結金額（含手續費）：{{ money(estimate) }} 元</p>
         <ErrorBox :error="submitErr" />
-        <p class="ok" v-if="okMsg">{{ okMsg }}</p>
+        <p class="ok" v-if="submittedOrder" role="status">
+          已送出委託 <OrderReference :value="submittedOrder.order_id" />，
+          歸屬 {{ submittedOrder.belong_date }}，將於該日 15:00 自動結算。
+        </p>
       </div>
     </div>`,
 };
