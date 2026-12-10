@@ -22,9 +22,3 @@ export function trendClass(v) {
 }
 export function dt(v) { return v ? String(v).replace('T', ' ').slice(0, 19) : '—'; }
 export function isoDate(d) { return d.toISOString().slice(0, 10); }
-
-export function shortOrderId(value) {
-  const id = String(value ?? '');
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return id || '—';
-  return [id.slice(0, 4), id.slice(4, 8), id.slice(-4)].join('-').toUpperCase();
-}

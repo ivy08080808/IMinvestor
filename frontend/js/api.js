@@ -66,8 +66,10 @@ export const api = {
   // trading
   placeOrder: (body) => request('POST', '/api/orders', { body }),
   cancelOrder: (orderId) => request('POST', `/api/orders/${orderId}/cancel`),
-  orders: (status, limit = 50, offset = 0) => request('GET', '/api/orders', { query: { status, limit, offset } }),
-  trades: (limit = 50, offset = 0) => request('GET', '/api/trades', { query: { limit, offset } }),
+  orders: (status, limit = 50, offset = 0, { from, to } = {}) =>
+    request('GET', '/api/orders', { query: { status, from, to, limit, offset } }),
+  trades: (limit = 50, offset = 0, { from, to } = {}) =>
+    request('GET', '/api/trades', { query: { from, to, limit, offset } }),
   account: () => request('GET', '/api/account'),
   portfolio: () => request('GET', '/api/portfolio'),
 
