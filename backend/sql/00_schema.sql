@@ -113,9 +113,7 @@ CREATE TABLE watchlist (
 -- ORDERS
 -- ---------------------------------------------------------------------
 CREATE TABLE orders (
-    order_id     bigserial      PRIMARY KEY,
-    order_uid    uuid           NOT NULL DEFAULT gen_random_uuid()
-                                CONSTRAINT orders_order_uid_key UNIQUE,
+    order_uid    uuid           PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id      bigint         NOT NULL
                  REFERENCES account (user_id) ON DELETE RESTRICT ON UPDATE CASCADE,
     security_id  varchar(10)    NOT NULL
@@ -144,9 +142,9 @@ CREATE TABLE orders (
 -- TRADE  (1:1 with a filled order; price/qty/fee/tax are derived, not stored)
 -- ---------------------------------------------------------------------
 CREATE TABLE trade (
-    trade_id         bigserial      PRIMARY KEY,
-    order_id         bigint         NOT NULL UNIQUE
-                     REFERENCES orders (order_id) ON DELETE RESTRICT ON UPDATE CASCADE,
+    trade_uid        uuid           PRIMARY KEY DEFAULT gen_random_uuid(),
+    order_uid        uuid           NOT NULL UNIQUE
+                     REFERENCES orders (order_uid) ON DELETE RESTRICT ON UPDATE CASCADE,
     realized_profit  numeric(16,4),                        -- NULL for buys (trigger)
     trade_time       timestamp      NOT NULL
 );

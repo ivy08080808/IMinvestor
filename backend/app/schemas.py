@@ -162,7 +162,7 @@ class OrderCreateIn(BaseModel):
 
 
 class OrderOut(BaseModel):
-    order_id: UUID
+    order_uid: UUID
     security_id: str
     security_name: str
     side: Side
@@ -175,8 +175,8 @@ class OrderOut(BaseModel):
 
 
 class TradeOut(BaseModel):
-    trade_id: int
-    order_id: UUID
+    trade_uid: UUID
+    order_uid: UUID
     security_id: str
     security_name: str
     side: Side

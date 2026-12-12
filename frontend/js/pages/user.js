@@ -307,7 +307,7 @@ export const OrdersPage = {
     async function cancel(o) {
       error.value = null;
       try {
-        await api.cancelOrder(o.order_id);
+        await api.cancelOrder(o.order_uid);
         market.refreshRequest += 1;
       } catch (e) { error.value = e; }
       await list.refresh();
@@ -327,7 +327,7 @@ export const OrdersPage = {
         :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
         <table><thead><tr><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
           <th>送出時間</th><th>歸屬日</th><th>狀態</th><th>失效原因</th><th></th></tr></thead>
-          <tbody><tr v-for="o in rows" :key="o.order_id">
+          <tbody><tr v-for="o in rows" :key="o.order_uid">
             <td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
             <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td>
             <td>{{ o.belong_date }}</td><td>{{ o.status }}</td><td>{{ expiryReason(o) }}</td>
@@ -353,7 +353,7 @@ export const TradesPage = {
         :loading="list.loading.value" @change-page="list.goTo" v-slot="{ rows }">
         <table><thead><tr><th>成交時間</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th>
           <th>成交金額</th><th>手續費</th><th>交易稅</th><th>收付金額</th><th>已實現損益</th></tr></thead>
-          <tbody><tr v-for="t in rows" :key="t.trade_id">
+          <tbody><tr v-for="t in rows" :key="t.trade_uid">
             <td>{{ dt(t.trade_time) }}</td><td>{{ t.security_id }} {{ t.security_name }}</td><td>{{ t.side }}</td>
             <td>{{ price(t.price) }}</td><td>{{ money(t.quantity) }}</td><td>{{ money(t.amount, 2) }}</td>
             <td>{{ money(t.fee) }}</td><td>{{ money(t.tax) }}</td>

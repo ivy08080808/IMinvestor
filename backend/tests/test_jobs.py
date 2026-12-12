@@ -108,17 +108,17 @@ def test_catch_up_resumes_orphaned_run_and_checks_pending_orders(db, monkeypatch
     pending = db.execute(
         """
         INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date)
-        VALUES (%s, 'TSTJOB', '買', 100, 1, %s, %s) RETURNING order_id
+        VALUES (%s, 'TSTJOB', '買', 100, 1, %s, %s) RETURNING order_uid
         """,
         (uid, at(MON, 14), MON),
-    ).fetchone()["order_id"]
+    ).fetchone()["order_uid"]
     monkeypatch.setattr(jobs.settlement, "settle_day", Mock())
     jobs.catch_up()
     assert run_record(db, MON)["status"] == RUN_FAILED
     assert "1 筆待成交" in run_record(db, MON)["message"]
 
     def settle(conn, _day):
-        conn.execute("UPDATE orders SET status = %s WHERE order_id = %s", (ORDER_EXPIRED, pending))
+        conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_EXPIRED, pending))
 
     monkeypatch.setattr(jobs.settlement, "settle_day", settle)
     jobs.catch_up()

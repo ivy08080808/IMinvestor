@@ -87,7 +87,7 @@
 | 方法 | 路徑 | 說明 | Request | Response | 狀態 |
 |---|---|---|---|---|---|
 | POST | `/api/orders` | 限價下單 | `OrderCreateIn` | `OrderOut` 201 | ✅ |
-| POST | `/api/orders/{order_id}/cancel` | 取消待成交委託 | — | `OrderOut` | ✅ |
+| POST | `/api/orders/{order_uid}/cancel` | 取消待成交委託 | — | `OrderOut` | ✅ |
 | GET | `/api/orders?status=` | 我的委託 | — | `OrderOut[]` | ✅ |
 | GET | `/api/trades` | 我的成交（含費用、收付金額） | — | `TradeOut[]` | ✅ |
 | GET | `/api/account` | 可用／凍結現金、帳戶狀態 | — | `AccountOut` | ✅ |
@@ -95,7 +95,13 @@
 
 `GET /api/orders` 與 `GET /api/trades` 可用 `from`、`to`（`YYYY-MM-DD`）篩選。兩端皆包含當天，省略任一端可查單邊日期。委託使用台北時間的送出日期，成交使用台北時間的成交日期。查詢先篩日期，再套用 `limit`、`offset`。
 
-`OrderOut.order_id` 和 `TradeOut.order_id` 都是同一筆委託的 UUID 字串。取消委託時，將此 UUID 帶入 `/api/orders/{order_id}/cancel`。資料庫使用 `orders.order_uid` 保存此識別碼。
+委託與成交識別碼以 UUID v4 字串回傳。`OrderOut` 回傳 `order_uid`，`TradeOut` 回傳 `trade_uid` 和 `order_uid`。取消委託時，將 `order_uid` 帶入 `/api/orders/{order_uid}/cancel`。
+
+| 欄位 | PostgreSQL 型別 | 約束與用途 |
+|---|---|---|
+| `orders.order_uid` | `uuid` | 委託主鍵，新增委託時由資料庫產生 |
+| `trade.trade_uid` | `uuid` | 成交主鍵，寫入成交時由資料庫產生 |
+| `trade.order_uid` | `uuid` | 指向 `orders.order_uid`，必填且唯一，每筆委託最多一筆成交 |
 
 `OrderOut.expiry_reason` 為結算記錄的失效代碼或 `null`。允許的代碼是 `ACCOUNT_FROZEN`、`SECURITY_DISABLED`、`NO_DAILY_PRICE`、`PRICE_NOT_MET`、`SETTLEMENT_ERROR`。舊失效委託可以為 `null`。各代碼的判定與顯示文字見 [委託失效原因](order-expiry-reason.md)。
 
@@ -129,7 +135,7 @@
 { "security_id": "2330", "side": "買", "price": "1050.00", "quantity": 100 }
 
 // OrderOut
-{ "order_id": "c77012fb-216a-4ba0-84b5-f1ce77d8459a", "security_id": "2330", "security_name": "台積電", "side": "買",
+{ "order_uid": "c77012fb-216a-4ba0-84b5-f1ce77d8459a", "security_id": "2330", "security_name": "台積電", "side": "買",
   "price": "1050.00", "quantity": 100, "submit_time": "2026-11-19T10:15:00",
   "belong_date": "2026-11-19", "status": "待成交", "expiry_reason": null }
 

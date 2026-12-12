@@ -14,7 +14,7 @@ UPDATE account SET available_cash = available_cash - %s,
 INSERT INTO orders (user_id, security_id, side, price, quantity,
                     submit_time, belong_date, status)
 VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-RETURNING order_uid AS order_id, security_id, side, price, quantity, submit_time, belong_date, status;
+RETURNING order_uid, security_id, side, price, quantity, submit_time, belong_date, status;
 ```
 
 市場時鐘先決定歸屬日，服務取得日期共享鎖，再鎖定帳戶。通過帳戶狀態、證券狀態及昨收 ±10% 區間檢查後，買單把委託金額與手續費移至凍結現金。賣單在同一個交易內用 `FOR UPDATE` 鎖持股列，確認可賣股數後增加 `frozen_quantity`。委託與凍結一起提交，任一步失敗就完整回復。
@@ -22,7 +22,7 @@ RETURNING order_uid AS order_id, security_id, side, price, quantity, submit_time
 ## 取消委託
 
 ```sql
-SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
+SELECT o.order_uid, o.security_id, s.security_name, o.side, o.price,
        o.quantity, o.submit_time, o.belong_date, o.status
 FROM orders o JOIN security s USING (security_id)
 WHERE o.order_uid = %s AND o.user_id = %s FOR UPDATE OF o;
@@ -38,10 +38,10 @@ UPDATE orders SET status = %s WHERE order_uid = %s;
 ## 單筆結算
 
 ```sql
-SELECT order_id FROM orders WHERE belong_date = %s AND status = %s ORDER BY order_id;
+SELECT order_uid FROM orders WHERE belong_date = %s AND status = %s ORDER BY submit_time, order_uid;
 
-SELECT order_id, user_id, security_id, side, price, quantity, status
-FROM orders WHERE order_id = %s FOR UPDATE;
+SELECT order_uid, user_id, security_id, side, price, quantity, status
+FROM orders WHERE order_uid = %s FOR UPDATE;
 SELECT status FROM account WHERE user_id = %s FOR UPDATE;
 SELECT high_price, low_price FROM daily_price WHERE security_id = %s AND trade_date = %s;
 
@@ -49,8 +49,8 @@ INSERT INTO holding (user_id, security_id, updated_at) VALUES (%s, %s, %s)
 ON CONFLICT (user_id, security_id) DO NOTHING;
 SELECT quantity, average_cost FROM holding
 WHERE user_id = %s AND security_id = %s FOR UPDATE;
-INSERT INTO trade (order_id, realized_profit, trade_time) VALUES (%s, %s, %s);
-UPDATE orders SET status = %s WHERE order_id = %s;
+INSERT INTO trade (order_uid, realized_profit, trade_time) VALUES (%s, %s, %s);
+UPDATE orders SET status = %s WHERE order_uid = %s;
 ```
 
 排程匯入行情後列舉待成交委託，每筆各開一個交易。買價必須嚴格高於當日最低價，賣價必須嚴格低於最高價，成交採委託價格及全數股量。買進扣除凍結現金，建立或更新持股並重算移動平均成本。賣出以原平均成本計算實現損益，同步扣除股數與凍結股數，再將扣除手續費及交易稅的淨額加到可用現金。凍結帳戶、停用證券、缺少該股當日行情或未符合成交條件時，失效並釋放凍結。若該筆交易發生例外，先完整回復，再另開交易重新鎖定委託，若仍待成交則嘗試失效。若仍有待成交委託，既有排程會重試該日。

@@ -133,15 +133,15 @@ cd backend && .venv/bin/python -m pytest
 
 ## 更新既有資料庫
 
-以 `orders` 所有者在專案根目錄執行增量遷移，再啟動新版後端。
+備份資料庫並暫停連到此資料庫的下單、撤單和結算服務。以 `orders`、`trade` 所有者在專案根目錄執行增量遷移，再啟動同一版本的後端、前端和排程。
 
 ```bash
 psql -h localhost -U iminvestor -d iminvestor -v ON_ERROR_STOP=1 \
   -f backend/sql/migrations/0001_order_expiry_reason.sql \
-  -f backend/sql/migrations/0002_order_uid.sql
+  -f backend/sql/migrations/0003_trading_uuid_keys.sql
 ```
 
-遷移可以重複執行，並保留帳號和交易資料。新安裝的 `init_db` 已包含這兩個欄位。遷移為既有委託補上隨機 UUID，保留原有成交關聯。[失效原因資料字典](docs/order-expiry-reason.md)
+遷移可以重複執行，保留帳號、交易及既有委託 UUID。新版以 `orders.order_uid` 為委託主鍵，以 `trade.trade_uid` 為成交主鍵，`trade.order_uid` 則指回原委託。新安裝的 `init_db` 已包含新版 schema。[API 資料字典](docs/API.md)
 
 ## 使用說明（簡短示例）
 

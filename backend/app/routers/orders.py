@@ -35,11 +35,11 @@ def place_order(body: OrderCreateIn, user: CurrentUser = Depends(require_user),
                                      body.price, body.quantity)
 
 
-@router.post("/orders/{order_id}/cancel", response_model=OrderOut)
-def cancel_order(order_id: UUID, user: CurrentUser = Depends(require_user),
+@router.post("/orders/{order_uid}/cancel", response_model=OrderOut)
+def cancel_order(order_uid: UUID, user: CurrentUser = Depends(require_user),
                  conn: psycopg.Connection = Depends(get_conn)) -> dict:
     """Cancel a pending order."""
-    return order_service.cancel_order(conn, user.user_id, order_id)
+    return order_service.cancel_order(conn, user.user_id, order_uid)
 
 
 @router.get("/orders", response_model=List[OrderOut])

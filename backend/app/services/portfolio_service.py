@@ -90,20 +90,20 @@ def list_trades(
 ) -> List[Dict[str, Any]]:
     """Trade history newest first, bounded by inclusive Taipei trade dates.
 
-    TRADE stores only order_id / realized_profit / trade_time; price, quantity,
-    side come from ORDERS, and amount / fee / tax are recomputed with ``app.fees``
+    Price, quantity, and side come from ORDERS. Amount, fee, and tax are
+    recomputed with ``app.fees``
     (report §2.2: derived values are not stored).
     """
     rows = conn.execute(
-        """SELECT t.trade_id, o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
+        """SELECT t.trade_uid, t.order_uid, o.security_id, s.security_name, o.side, o.price,
                   o.quantity, c.tax_rate, t.realized_profit, t.trade_time
-           FROM trade t JOIN orders o USING (order_id)
+           FROM trade t JOIN orders o USING (order_uid)
            JOIN security s ON s.security_id = o.security_id
            JOIN security_category c ON c.category_id = s.category_id
            WHERE o.user_id = %(uid)s
              AND (%(date_from)s::date IS NULL OR t.trade_time >= %(date_from)s::date)
              AND (%(date_to)s::date IS NULL OR t.trade_time < %(date_to)s::date + 1)
-           ORDER BY t.trade_time DESC, t.trade_id DESC LIMIT %(limit)s OFFSET %(offset)s""",
+           ORDER BY t.trade_time DESC, t.trade_uid DESC LIMIT %(limit)s OFFSET %(offset)s""",
         {"uid": user_id, "date_from": date_from, "date_to": date_to, "limit": limit, "offset": offset},
     ).fetchall()
     for row in rows:

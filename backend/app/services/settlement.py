@@ -6,6 +6,7 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Dict, Optional
+from uuid import UUID
 
 import psycopg
 
@@ -30,36 +31,36 @@ class SettleResult:
 def settle_day(conn: psycopg.Connection, d: date) -> SettleResult:
     """Settle each pending order in its own transaction."""
     rows = conn.execute(
-        """SELECT order_id FROM orders WHERE belong_date = %s AND status = %s
-           ORDER BY order_id""",
+        """SELECT order_uid FROM orders WHERE belong_date = %s AND status = %s
+           ORDER BY submit_time, order_uid""",
         (d, ORDER_PENDING),
     ).fetchall()
     filled = expired = 0
     for row in rows:
-        order_id = row["order_id"]
+        order_uid = row["order_uid"]
         try:
             with conn.transaction():
-                result = _settle_one(conn, order_id, d)
+                result = _settle_one(conn, order_uid, d)
         except Exception:
-            log.exception("Settlement failed for order %s", order_id)
+            log.exception("Settlement failed for order %s", order_uid)
             try:
                 # At this point the failed fill has rolled back completely.
                 with conn.transaction():
-                    result = _expire_if_pending(conn, order_id)
+                    result = _expire_if_pending(conn, order_uid)
             except Exception:
-                log.exception("Could not expire order %s", order_id)
+                log.exception("Could not expire order %s", order_uid)
                 result = "skipped"
         filled += result == "filled"
         expired += result == "expired"
     return SettleResult(filled=filled, expired=expired)
 
 
-def _lock_pending(conn: psycopg.Connection, order_id: int) -> Optional[Dict[str, Any]]:
+def _lock_pending(conn: psycopg.Connection, order_uid: UUID) -> Optional[Dict[str, Any]]:
     """Read the current order state after acquiring its row lock."""
     order = conn.execute(
-        """SELECT order_id, user_id, security_id, side, price, quantity, status
-           FROM orders WHERE order_id = %s FOR UPDATE""",
-        (order_id,),
+        """SELECT order_uid, user_id, security_id, side, price, quantity, status
+           FROM orders WHERE order_uid = %s FOR UPDATE""",
+        (order_uid,),
     ).fetchone()
     return order if order is not None and order["status"] == ORDER_PENDING else None
 
@@ -68,21 +69,21 @@ def _expire(conn: psycopg.Connection, order: Dict[str, Any], reason: OrderExpiry
     """Release the reservation and record why the locked order expired."""
     _release_freeze(conn, order, order["user_id"])
     conn.execute(
-        "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
-        (ORDER_EXPIRED, reason.value, order["order_id"]),
+        "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_uid = %s",
+        (ORDER_EXPIRED, reason.value, order["order_uid"]),
     )
     return "expired"
 
 
-def _expire_if_pending(conn: psycopg.Connection, order_id: int) -> str:
+def _expire_if_pending(conn: psycopg.Connection, order_uid: UUID) -> str:
     """Recheck pending status after a failed settlement transaction."""
-    order = _lock_pending(conn, order_id)
+    order = _lock_pending(conn, order_uid)
     return "skipped" if order is None else _expire(conn, order, OrderExpiryReason.SETTLEMENT_ERROR)
 
 
-def _settle_one(conn: psycopg.Connection, order_id: int, d: date) -> str:
+def _settle_one(conn: psycopg.Connection, order_uid: UUID, d: date) -> str:
     """Lock order, account, then holding as needed and settle atomically."""
-    order = _lock_pending(conn, order_id)
+    order = _lock_pending(conn, order_uid)
     if order is None:
         return "skipped"
     uid, sid = order["user_id"], order["security_id"]
@@ -145,8 +146,8 @@ def _settle_one(conn: psycopg.Connection, order_id: int, d: date) -> str:
         conn.execute("UPDATE account SET available_cash = available_cash + %s WHERE user_id = %s", (credit, uid))
 
     conn.execute(
-        "INSERT INTO trade (order_id, realized_profit, trade_time) VALUES (%s, %s, %s)",
-        (order_id, profit, now),
+        "INSERT INTO trade (order_uid, realized_profit, trade_time) VALUES (%s, %s, %s)",
+        (order_uid, profit, now),
     )
-    conn.execute("UPDATE orders SET status = %s WHERE order_id = %s", (ORDER_FILLED, order_id))
+    conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_FILLED, order_uid))
     return "filled"
