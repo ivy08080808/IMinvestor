@@ -6,7 +6,7 @@
 > v2 修改：移除模擬時鐘與 Admin「手動匯入並結算」；改為**每個交易日 15:00 全自動抓取一次行情並結算**。Demo 以歷史紀錄呈現。
 > v3 修改：第 7 節三項已決定——不刪除使用者（以凍結代替、FK 改 Restrict）、回補自 2026-01-01 起、技術選型照第 1 節（RDBMS 為 PostgreSQL）。
 > v4（架構實作時調整）：
-> 1. 新增第 11 張表 `SETTLEMENT_RUN`（每日自動結算紀錄），記錄行情匯入及結算結果，以便重試未完成的日期。
+> 1. 新增第 11 張表 `SETTLEMENT_RUN`（每日自動結算紀錄），記錄行情匯入及結算結果，以便重試未完成的日期。[Schema、資料字典與 ERD](docs/settlement-run.md)
 > 2. 前端改用 Vue 3 CDN（免 Node.js 建置），本機沒有 Docker，改為直接使用本機 PostgreSQL。
 > 3. 分工改為四個模組（A 行情與爬蟲、B 交易核心、C 帳務與管理、D 前端／NoSQL／分析），見 `docs/TASKS.md`。
 > v5：`DAILY_PRICE` 新增 `open_price`（TWSE 真實開盤價）；前一交易日收盤價改稱「昨收（參考價）」`prev_close`，仍以 LAG 推算，作為漲跌、±10% 限制與今日損益的基準（§2）。

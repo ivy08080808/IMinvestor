@@ -8,7 +8,7 @@
 - 後端：Python 3.9+、FastAPI、psycopg 3（手寫 SQL）、APScheduler
 - 前端：Vue 3（CDN，免建置），透過 REST API 與後端溝通
 
-文件：[實作計畫書](IMPLEMENTATION_PLAN.md)｜[API 規格](docs/API.md)｜[開發約定](docs/CONVENTIONS.md)｜[分工](docs/TASKS.md)
+文件：[實作計畫書](IMPLEMENTATION_PLAN.md)｜[API 規格](docs/API.md)｜[結算狀態表](docs/settlement-run.md)｜[開發約定](docs/CONVENTIONS.md)｜[分工](docs/TASKS.md)
 
 ## 專案結構
 
