@@ -23,12 +23,12 @@ CREATE OR REPLACE FUNCTION trg_trade_profit_check() RETURNS trigger AS $$
 DECLARE
     v_side varchar(2);
 BEGIN
-    SELECT side INTO v_side FROM orders WHERE order_id = NEW.order_id;
+    SELECT side INTO v_side FROM orders WHERE order_uid = NEW.order_uid;
     IF v_side = '買' AND NEW.realized_profit IS NOT NULL THEN
-        RAISE EXCEPTION 'realized_profit must be NULL for a buy (order_id=%)', NEW.order_id
+        RAISE EXCEPTION 'realized_profit must be NULL for a buy (order_uid=%)', NEW.order_uid
             USING ERRCODE = 'check_violation';
     ELSIF v_side = '賣' AND NEW.realized_profit IS NULL THEN
-        RAISE EXCEPTION 'realized_profit is required for a sell (order_id=%)', NEW.order_id
+        RAISE EXCEPTION 'realized_profit is required for a sell (order_uid=%)', NEW.order_uid
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

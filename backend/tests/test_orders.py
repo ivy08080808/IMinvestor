@@ -3,7 +3,6 @@
 from datetime import date, datetime
 from decimal import Decimal as D
 from pathlib import Path
-from uuid import UUID
 
 import psycopg
 import pytest
@@ -53,8 +52,8 @@ def test_buy_reserves_cash_and_lists_order(tdb):
     assert (account["available_cash"], account["frozen_cash"]) == (D("1000000") - need, need)
     assert (order["belong_date"], order["status"]) == (FRI, ORDER_PENDING)
     assert order["expiry_reason"] is None
-    assert order["order_id"].version == 4
-    assert OrderOut.model_validate(order).model_dump(mode="json")["order_id"] == str(order["order_id"])
+    assert order["order_uid"].version == 4
+    assert OrderOut.model_validate(order).model_dump(mode="json")["order_uid"] == str(order["order_uid"])
     assert order_service.list_orders(tdb, None) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING) == [order]
     assert order_service.list_orders(tdb, 1, ORDER_PENDING, offset=1) == []
@@ -75,12 +74,12 @@ def test_insufficient_cash_and_shares(tdb):
     rejected("INSUFFICIENT_SHARES", place, tdb, SIDE_SELL, qty=11)
     order = place(tdb, SIDE_SELL, qty=6)
     rejected("INSUFFICIENT_SHARES", place, tdb, SIDE_SELL, qty=5)
-    order_service.cancel_order(tdb, 1, order["order_id"])
+    order_service.cancel_order(tdb, 1, order["order_uid"])
     assert place(tdb, SIDE_SELL, qty=10)["status"] == ORDER_PENDING
 
 
 def test_frozen_account_can_cancel(tdb):
-    oid = place(tdb)["order_id"]
+    oid = place(tdb)["order_uid"]
     admin_service.set_account_status(tdb, 1, ACCOUNT_FROZEN)
     rejected("ACCOUNT_FROZEN", place, tdb)
     cancelled = order_service.cancel_order(tdb, 1, oid)
@@ -112,21 +111,22 @@ def test_cancel_ownership_and_status(tdb):
     tdb.execute("""INSERT INTO users (user_name, password_hash, email, role)
                    VALUES ('other', %s, 'other@example.test', 'User')""", ("x" * 60,))
     tdb.execute("INSERT INTO account (user_id, available_cash) VALUES (3, 1000000)")
-    oid = place(tdb)["order_id"]
+    oid = place(tdb)["order_uid"]
     assert rejected("NOT_FOUND", order_service.cancel_order, tdb, 3, oid).status_code == 404
     assert order_service.cancel_order(tdb, 1, oid)["status"] == ORDER_CANCELLED
     assert rejected("NOT_CANCELLABLE", order_service.cancel_order, tdb, 1, oid).status_code == 409
 
 
-def test_buy_fill_strict_boundary_and_moving_average(tdb):
+def test_buy_fill_strict_boundary_and_moving_average(tdb, monkeypatch):
     hold(tdb, qty=100, cost=90)
     higher = place(tdb, price="95.01", qty=50)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 3, 10, 1))
     equal = place(tdb, price="95")
     add_bar(tdb)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(1, 1)
     rows = order_service.list_orders(tdb, 1)
-    assert [(r["order_id"], r["status"]) for r in rows] == [
-        (equal["order_id"], ORDER_EXPIRED), (higher["order_id"], ORDER_FILLED),
+    assert [(r["order_uid"], r["status"]) for r in rows] == [
+        (equal["order_uid"], ORDER_EXPIRED), (higher["order_uid"], ORDER_FILLED),
     ]
     assert [r["expiry_reason"] for r in rows] == [OrderExpiryReason.PRICE_NOT_MET, None]
     position = portfolio_service.get_portfolio(tdb, 1)["holdings"][0]
@@ -147,11 +147,11 @@ def test_sell_fill_strict_boundary_and_tax(tdb, sid, price, expected_tax):
     add_bar(tdb, sid, close=price, high=price + 2, low=price - 2)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(1, 1)
     expired, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
-    assert (expired["order_id"], expired["expiry_reason"]) == (equal["order_id"], OrderExpiryReason.PRICE_NOT_MET)
+    assert (expired["order_uid"], expired["expiry_reason"]) == (equal["order_uid"], OrderExpiryReason.PRICE_NOT_MET)
     trade, = portfolio_service.list_trades(tdb, 1)
     rate = D(expected_tax) / (price * 1000)
     credit = fees.sell_credit(D(price), 1000, rate)
-    assert (trade["order_id"], trade["tax"], trade["net_amount"]) == (fills["order_id"], expected_tax, credit)
+    assert (trade["order_uid"], trade["tax"], trade["net_amount"]) == (fills["order_uid"], expected_tax, credit)
     assert trade["realized_profit"] == fees.realized_profit(D(price), 1000, rate, D(price - 5))
     portfolio = portfolio_service.get_portfolio(tdb, 1)
     assert portfolio["available_cash"] == D("1000000") + credit
@@ -203,21 +203,18 @@ def test_fill_rolls_back_before_fallback_expiry(tdb, monkeypatch):
     add_bar(tdb)
     failed = place(tdb)
     place(tdb)
-    failed_internal_id = tdb.execute(
-        "SELECT order_id FROM orders WHERE order_uid = %s", (failed["order_id"],),
-    ).fetchone()["order_id"]
     original = settlement._settle_one
 
     def fail_after_fill(conn, oid, day):
         result = original(conn, oid, day)
-        if oid == failed_internal_id:
+        if oid == failed["order_uid"]:
             raise psycopg.IntegrityError("simulated write failure")
         return result
 
     monkeypatch.setattr(settlement, "_settle_one", fail_after_fill)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(1, 1)
     expired, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
-    assert (expired["order_id"], expired["expiry_reason"]) == (failed["order_id"], OrderExpiryReason.SETTLEMENT_ERROR)
+    assert (expired["order_uid"], expired["expiry_reason"]) == (failed["order_uid"], OrderExpiryReason.SETTLEMENT_ERROR)
     assert len(portfolio_service.list_trades(tdb, 1)) == 1
     assert portfolio_service.get_portfolio(tdb, 1)["holdings"][0]["quantity"] == 10
 
@@ -226,50 +223,22 @@ def test_expiry_migration_preserves_legacy_orders_and_limits_reason_codes(tdb):
     migration = Path(__file__).resolve().parents[1] / "sql/migrations/0001_order_expiry_reason.sql"
     with tdb.transaction(force_rollback=True):
         tdb.execute("ALTER TABLE orders DROP COLUMN expiry_reason")
-        order_ids = tdb.execute(
+        original = tdb.execute(
             """INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date, status)
-               VALUES (1, '2330', %s, 100, 10, %s, %s, %s) RETURNING order_id, order_uid""",
+               VALUES (1, '2330', %s, 100, 10, %s, %s, %s) RETURNING order_uid""",
             (SIDE_BUY, clock.now(), FRI, ORDER_EXPIRED),
         ).fetchone()
-        order_id = order_ids["order_id"]
         for _ in range(2):
             tdb.execute(migration.read_text(encoding="utf-8"))
 
         order, = order_service.list_orders(tdb, 1, ORDER_EXPIRED)
-        assert (order["order_id"], order["expiry_reason"]) == (order_ids["order_uid"], None)
+        assert (order["order_uid"], order["expiry_reason"]) == (original["order_uid"], None)
         assert OrderOut.model_validate(order).model_dump(mode="json")["expiry_reason"] is None
         with pytest.raises(psycopg.errors.CheckViolation), tdb.transaction():
-            tdb.execute("UPDATE orders SET expiry_reason = 'UNKNOWN' WHERE order_id = %s", (order_id,))
+            tdb.execute("UPDATE orders SET expiry_reason = 'UNKNOWN' WHERE order_uid = %s", (original["order_uid"],))
 
         with pytest.raises(psycopg.errors.CheckViolation), tdb.transaction():
             tdb.execute(
-                "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_id = %s",
-                (ORDER_CANCELLED, OrderExpiryReason.PRICE_NOT_MET.value, order_id),
+                "UPDATE orders SET status = %s, expiry_reason = %s WHERE order_uid = %s",
+                (ORDER_CANCELLED, OrderExpiryReason.PRICE_NOT_MET.value, original["order_uid"]),
             )
-
-
-def test_uid_migration_preserves_trades_and_uniquely_identifies_orders(tdb):
-    add_bar(tdb)
-    original = place(tdb)
-    assert settlement.settle_day(tdb, FRI).filled == 1
-    internal_id = tdb.execute(
-        'SELECT order_id FROM orders WHERE order_uid = %s', (original['order_id'],),
-    ).fetchone()['order_id']
-    migration = Path(__file__).resolve().parents[1] / 'sql/migrations/0002_order_uid.sql'
-    with tdb.transaction(force_rollback=True):
-        tdb.execute('ALTER TABLE orders DROP COLUMN order_uid')
-        tdb.execute(migration.read_text(encoding='utf-8'))
-        order, = order_service.list_orders(tdb, 1, ORDER_FILLED)
-        assert isinstance(order['order_id'], UUID) and order['order_id'].version == 4
-        assert tdb.execute('SELECT order_id FROM trade').fetchone()['order_id'] == internal_id
-        trade, = portfolio_service.list_trades(tdb, 1)
-        assert trade['order_id'] == order['order_id']
-
-        tdb.execute(migration.read_text(encoding='utf-8'))
-        assert order_service.list_orders(tdb, 1, ORDER_FILLED) == [order]
-        pending = place(tdb)
-        assert pending['order_id'] != order['order_id']
-        with pytest.raises(psycopg.errors.UniqueViolation), tdb.transaction():
-            tdb.execute('UPDATE orders SET order_uid = %s WHERE order_uid = %s',
-                        (order['order_id'], pending['order_id']))
-        assert order_service.cancel_order(tdb, 1, pending['order_id'])['status'] == ORDER_CANCELLED

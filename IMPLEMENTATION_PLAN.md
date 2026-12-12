@@ -216,7 +216,7 @@ def belong_date(t: datetime) -> date:
 
 對交易日 $d$：
 
-1. `SELECT order_id FROM orders WHERE belong_date = d AND status = '待成交' ORDER BY order_id`
+1. `SELECT order_uid FROM orders WHERE belong_date = d AND status = '待成交' ORDER BY submit_time, order_uid`
 2. 對每筆委託開**獨立交易**（失敗只回滾該筆，符合報告「任一步驟失敗則該筆回復」）：
    - 重新 `SELECT ... FOR UPDATE` 並確認仍為待成交（取消先拿到鎖 → 這裡跳過）
    - 帳戶凍結／證券停用／當日無行情 → 已失效、釋放凍結

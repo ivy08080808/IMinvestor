@@ -40,8 +40,10 @@ def test_trade_amounts_and_pagination(tdb):
     add_bar(tdb)
     add_bar(tdb, "0050", close=50, low=48, high=52)
     assert settlement.settle_day(tdb, FRI) == settlement.SettleResult(2, 0)
+    tdb.execute("UPDATE trade SET trade_time = trade_time + interval '1 second' WHERE order_uid = %s",
+                (sell["order_uid"],))
     sale, purchase = portfolio_service.list_trades(tdb, 1)
-    assert sale["order_id"] == sell["order_id"] and purchase["order_id"] == buy["order_id"]
+    assert sale["order_uid"] == sell["order_uid"] and purchase["order_uid"] == buy["order_uid"]
     assert sale["fee"] == fees.commission(D("5000"))
     assert sale["tax"] == fees.transaction_tax(D("5000"), D("0.001"))
     assert sale["net_amount"] == fees.sell_credit(D("50"), 100, D("0.001"))
@@ -59,20 +61,19 @@ def test_history_date_filters_include_both_endpoints_before_pagination(tdb):
     end = datetime(2031, 1, 3, 23, 59, 59, 999999)
     after = datetime(2031, 1, 4)
     for order, submitted, traded in zip(orders, (before, start, end, after), (start, end, after, after)):
-        uid = order["order_id"]
+        uid = order["order_uid"]
         tdb.execute("UPDATE orders SET submit_time = %s WHERE order_uid = %s", (submitted, uid))
         tdb.execute(
-            """UPDATE trade t SET trade_time = %s FROM orders o
-               WHERE t.order_id = o.order_id AND o.order_uid = %s""", (traded, uid),
+            "UPDATE trade SET trade_time = %s WHERE order_uid = %s", (traded, uid),
         )
 
     filtered_orders = order_service.list_orders(tdb, 1, limit=1, offset=1, date_from=FRI, date_to=FRI)
-    assert [row["order_id"] for row in filtered_orders] == [orders[1]["order_id"]]
+    assert [row["order_uid"] for row in filtered_orders] == [orders[1]["order_uid"]]
     assert len(order_service.list_orders(tdb, 1, date_from=FRI)) == 3
     assert len(order_service.list_orders(tdb, 1, date_to=FRI)) == 3
 
     filtered_trades = portfolio_service.list_trades(tdb, 1, date_from=FRI, date_to=FRI)
-    assert [row["order_id"] for row in filtered_trades] == [orders[1]["order_id"], orders[0]["order_id"]]
+    assert [row["order_uid"] for row in filtered_trades] == [orders[1]["order_uid"], orders[0]["order_uid"]]
 
 
 def test_watchlist_add_hide_remove(tdb):
@@ -116,7 +117,7 @@ def test_admin_calendar_moves_pending_orders_to_next_trading_day(tdb, monkeypatc
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
     hold(tdb)
     cancelled = place(tdb)
-    cancelled = order_service.cancel_order(tdb, 1, cancelled["order_id"])
+    cancelled = order_service.cancel_order(tdb, 1, cancelled["order_uid"])
     buy = place(tdb)
     sell = place(tdb, SIDE_SELL)
     assert buy["belong_date"] == sell["belong_date"] == cancelled["belong_date"] == MON
@@ -166,7 +167,7 @@ def test_statistics_include_all_orders_in_count_and_only_settled_in_rate(tdb):
     add_bar(tdb)
     settlement.settle_day(tdb, FRI)
     cancelled = place(tdb)
-    order_service.cancel_order(tdb, 1, cancelled["order_id"])
+    order_service.cancel_order(tdb, 1, cancelled["order_uid"])
     place(tdb)
     place(tdb, sid="0050", price="50")
     assert admin_service.security_stats(tdb, FRI, FRI) == [

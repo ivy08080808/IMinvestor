@@ -96,7 +96,7 @@ def place_order(
             """INSERT INTO orders (user_id, security_id, side, price, quantity,
                                    submit_time, belong_date, status)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-               RETURNING order_uid AS order_id, security_id, side, price, quantity,
+               RETURNING order_uid, security_id, side, price, quantity,
                          submit_time, belong_date, status, expiry_reason""",
             (user_id, security_id, side, price, quantity, t, belong, ORDER_PENDING),
         ).fetchone()
@@ -122,23 +122,23 @@ def _release_freeze(conn: psycopg.Connection, order: Dict[str, Any], user_id: in
             raise RuntimeError("Pending sell order has no holding")
 
 
-def cancel_order(conn: psycopg.Connection, user_id: int, order_id: UUID) -> Dict[str, Any]:
+def cancel_order(conn: psycopg.Connection, user_id: int, order_uid: UUID) -> Dict[str, Any]:
     """Cancel a pending order, including when the account is frozen."""
     with conn.transaction():
         # Settlement and cancellation arbitrate on the same order row.
         order = conn.execute(
-            """SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
+            """SELECT o.order_uid, o.security_id, s.security_name, o.side, o.price,
                       o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
                FROM orders o JOIN security s USING (security_id)
                WHERE o.order_uid = %s AND o.user_id = %s FOR UPDATE OF o""",
-            (order_id, user_id),
+            (order_uid, user_id),
         ).fetchone()
         if order is None:
             raise AppError("NOT_FOUND", "找不到委託。", 404)
         if order["status"] != ORDER_PENDING:
             raise AppError("NOT_CANCELLABLE", f"此委託目前為{order['status']}，無法取消。", 409)
         _release_freeze(conn, order, user_id)
-        conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_CANCELLED, order_id))
+        conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_CANCELLED, order_uid))
         return dict(order, status=ORDER_CANCELLED)
 
 
@@ -156,14 +156,14 @@ def list_orders(
     if status is not None and status not in (ORDER_PENDING, ORDER_FILLED, ORDER_CANCELLED, ORDER_EXPIRED):
         raise AppError("INVALID_STATUS", "無效的委託狀態。", 400)
     return conn.execute(
-        """SELECT o.order_uid AS order_id, o.security_id, s.security_name, o.side, o.price,
+        """SELECT o.order_uid, o.security_id, s.security_name, o.side, o.price,
                   o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
            FROM orders o JOIN security s USING (security_id)
            WHERE (%(uid)s::bigint IS NULL OR o.user_id = %(uid)s)
              AND (%(status)s::text IS NULL OR o.status = %(status)s)
              AND (%(date_from)s::date IS NULL OR o.submit_time >= %(date_from)s::date)
              AND (%(date_to)s::date IS NULL OR o.submit_time < %(date_to)s::date + 1)
-           ORDER BY o.submit_time DESC, o.order_id DESC LIMIT %(limit)s OFFSET %(offset)s""",
+           ORDER BY o.submit_time DESC, o.order_uid DESC LIMIT %(limit)s OFFSET %(offset)s""",
         {"uid": user_id, "status": status, "date_from": date_from, "date_to": date_to,
          "limit": limit, "offset": offset},
     ).fetchall()

@@ -29,7 +29,7 @@ TABLE_COLUMNS = {
     "security": "security_id security_name category_id status",
     "trading_calendar": "calendar_date is_trading_day",
     "daily_price": "security_id trade_date open_price high_price low_price close_price volume",
-    "orders": "order_id user_id security_id side price quantity submit_time belong_date status",
+    "orders": "order_uid user_id security_id side price quantity submit_time belong_date status",
     "holding": "user_id security_id quantity frozen_quantity average_cost updated_at",
 }
 SAMPLES = 5
@@ -119,13 +119,13 @@ def index_queries(conn: psycopg.Connection) -> dict:
     return {
         "idx_orders_pending_belong": (
             "查某日待成交委託",
-            "SELECT order_id FROM orders WHERE belong_date = %s AND status = '待成交' ORDER BY order_id",
+            "SELECT order_uid FROM orders WHERE belong_date = %s AND status = '待成交' ORDER BY submit_time, order_uid",
             (sample["pending_date"] or order_date,),
         ),
         "idx_orders_user_submit": (
             "查個人最近 50 筆委託",
             """SELECT o.*, s.security_name FROM orders o JOIN security s USING (security_id)
-               WHERE o.user_id = %s ORDER BY o.submit_time DESC, o.order_id DESC LIMIT 50""",
+               WHERE o.user_id = %s ORDER BY o.submit_time DESC, o.order_uid DESC LIMIT 50""",
             (sample["user_id"],),
         ),
         "idx_orders_security": (

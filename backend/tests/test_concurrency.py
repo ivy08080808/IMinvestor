@@ -69,24 +69,24 @@ def test_cancel_and_settlement_finish_each_order_once(tdb, make_conn):
         return settlement.settle_day(conn, FRI)
 
     for _ in range(30):
-        order_id = place(tdb)["order_id"]
+        order_uid = place(tdb)["order_uid"]
 
         def cancel(conn):
-            return order_service.cancel_order(conn, 1, order_id)["status"]
+            return order_service.cancel_order(conn, 1, order_uid)["status"]
 
         cancelled, result = compete(make_conn, cancel, settle)
         row = tdb.execute(
-            """SELECT o.status, t.trade_id FROM orders o LEFT JOIN trade t USING (order_id)
+            """SELECT o.status, t.trade_uid FROM orders o LEFT JOIN trade t USING (order_uid)
                WHERE o.order_uid = %s""",
-            (order_id,),
+            (order_uid,),
         ).fetchone()
         if cancelled == ORDER_CANCELLED:
             assert result == settlement.SettleResult(0, 0)
-            assert row == {"status": ORDER_CANCELLED, "trade_id": None}
+            assert row == {"status": ORDER_CANCELLED, "trade_uid": None}
         else:
             assert cancelled == "NOT_CANCELLABLE"
             assert result == settlement.SettleResult(1, 0)
-            assert row["status"] == ORDER_FILLED and row["trade_id"] is not None
+            assert row["status"] == ORDER_FILLED and row["trade_uid"] is not None
         assert tdb.execute("SELECT frozen_cash FROM account").fetchone()["frozen_cash"] == 0
 
 
