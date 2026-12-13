@@ -65,7 +65,9 @@ def test_empty_market_data_never_starts_settlement(db, monkeypatch):
         jobs.catch_up()
     assert jobs._due_days(db, at(MON, 16)) == [MON]
     assert not market.market_status(db, at(MON, 16)).can_place_order
-    assert not market.market_status(db, at(TUE, 9)).can_place_order
+    status = market.market_status(db, at(TUE, 9))
+    assert status.can_place_order
+    assert status.order_belong_date == TUE
     settle.assert_not_called()
 
     insert_price(db, MON)
@@ -87,7 +89,9 @@ def test_catch_up_retries_failed_or_incomplete_settlement_without_refetching(db,
             jobs.catch_up()
         assert jobs._due_days(db, at(MON, 16)) == [MON]
         assert not market.market_status(db, at(MON, 16)).can_place_order
-        assert not market.market_status(db, at(TUE, 9)).can_place_order
+        status = market.market_status(db, at(TUE, 9))
+        assert status.can_place_order
+        assert status.order_belong_date == TUE
     assert settle.call_count == 2
 
     def settle_pending(conn, _day):

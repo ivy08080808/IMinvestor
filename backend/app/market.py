@@ -199,10 +199,6 @@ def order_belong_date(conn: psycopg.Connection, t: datetime) -> date:
     phase = phase_at(conn, t)
     if phase == SETTLING:
         raise AppError("SETTLING", "請待今日行情匯入及結算完成後再下單。", status_code=409)
-    if phase != SETTLED:
-        previous = latest_due_trade_date(conn, t)
-        if previous is not None and not settlement_finished(conn, previous):
-            raise AppError("SETTLING", f"{previous} 的行情或結算尚未完成，暫停下單。", status_code=409)
     if phase in (PRE_OPEN, OPEN, CLOSED):
         return t.date()
     return next_trading_day(conn, t.date())

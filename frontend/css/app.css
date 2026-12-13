@@ -27,6 +27,21 @@ body {
   font: 15px/1.55 -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
 }
 button, input, select { font: inherit; }
+.calendar-confirmation {
+  box-sizing: border-box;
+  width: min(26rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  color: var(--text);
+  background: var(--panel);
+  border: 0;
+  border-radius: 24px;
+  box-shadow: 0 16px 48px #17213a26;
+}
+.calendar-confirmation:focus { outline: none; }
+.calendar-confirmation::backdrop { background: #17213a80; }
+.calendar-confirmation h2 { margin: 0; font-size: 1.2rem; }
+.calendar-confirmation-actions { display: flex; justify-content: flex-end; gap: 1rem; }
+.calendar-confirmation-actions button { min-width: 4.5rem; border-radius: 10px; }
 button, input, select, a { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 a { color: var(--accent); text-underline-offset: .18em; }
