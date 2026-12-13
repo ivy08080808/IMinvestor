@@ -71,6 +71,6 @@
 - [ ] `grep -rn NotImplementedYet backend/app backend/crawler` 沒有結果
 - [ ] 兩個瀏覽器視窗同帳號同時賣出超過持股 → 只有一筆成功
 - [ ] Admin 凍結帳戶 → 使用者下一次下單被拒、可取消
-- [ ] `settlement_run` 有連續多天「完成」紀錄
+- [ ] 17:00 後管理員可按歸屬日查看逾時委託，完成結算後待處理筆數更新
 - [ ] `pg_dump` 備份 + `mongodump` 放進 `backup/`
 - [ ] README 安裝步驟由沒參與的組員從零跑一次

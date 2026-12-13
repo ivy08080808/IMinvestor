@@ -74,7 +74,7 @@ def tdb(make_conn, monkeypatch):
 
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 3, 10))
     with make_conn() as db:
-        db.execute("""TRUNCATE settlement_run, trade, orders, watchlist, holding, account,
+        db.execute("""TRUNCATE trade, orders, watchlist, holding, account,
                     users, daily_price, security, trading_calendar RESTART IDENTITY""")
         db.execute("""INSERT INTO trading_calendar VALUES ('2031-01-02', true),
                     ('2031-01-03', true), ('2031-01-04', false), ('2031-01-05', false),

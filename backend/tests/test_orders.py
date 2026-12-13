@@ -10,7 +10,7 @@ import pytest
 from app import clock, fees
 from app.constants import (
     ACCOUNT_ACTIVE, ACCOUNT_FROZEN, ORDER_CANCELLED, ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING,
-    RUN_DONE, SECURITY_DISABLED, SIDE_BUY, SIDE_SELL, OrderExpiryReason,
+    SECURITY_DISABLED, SIDE_BUY, SIDE_SELL, OrderExpiryReason,
 )
 from app.errors import AppError
 from app.schemas import OrderOut
@@ -94,12 +94,9 @@ def test_disabled_and_missing_prices(tdb):
     assert rejected("NOT_FOUND", place, tdb, sid="absent").status_code == 404
 
 
-def test_cutoff_requires_run_prices_and_no_pending_orders(tdb, monkeypatch):
-    pending = place(tdb)
+def test_cutoff_requires_prices_and_no_pending_orders(tdb, monkeypatch):
+    place(tdb)
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 3, 15, 1))
-    rejected("SETTLING", place, tdb)
-    tdb.execute("INSERT INTO settlement_run (trade_date, started_at, status) VALUES (%s, %s, %s)",
-                (FRI, clock.now(), RUN_DONE))
     rejected("SETTLING", place, tdb)
     add_bar(tdb, close=105, high=108)
     rejected("SETTLING", place, tdb)

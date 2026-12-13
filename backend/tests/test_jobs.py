@@ -1,14 +1,15 @@
 """Automatic settlement recovery with a rolled-back PostgreSQL connection."""
 
 from contextlib import nullcontext
-from datetime import date, datetime
+from datetime import date, datetime, time
 from unittest.mock import Mock
 
 import pytest
 
 from app import clock, jobs, market
-from app.constants import ORDER_EXPIRED, RUN_DONE, RUN_FAILED, RUN_RUNNING
+from app.constants import ORDER_EXPIRED
 from app.db import connect_direct
+from app.services.settlement import SettleResult
 from crawler import prices
 
 FRI = date(2099, 11, 27)
@@ -17,17 +18,26 @@ TUE = date(2099, 12, 1)
 
 
 def at(d, hour):
-    return datetime.combine(d, datetime.min.time()).replace(hour=hour)
+    return datetime.combine(d, time(hour))
 
 
 def insert_price(conn, d):
     conn.execute(
-        """
-        INSERT INTO daily_price (security_id, trade_date, open_price, high_price, low_price, close_price, volume)
-        VALUES ('TSTJOB', %s, 100, 100, 100, 100, 1000)
-        """,
-        (d,),
+        """INSERT INTO daily_price (security_id, trade_date, open_price, high_price, low_price, close_price, volume)
+           VALUES ('TSTJOB', %s, 100, 100, 100, 100, 1000)""", (d,),
     )
+
+
+def insert_pending(conn, d):
+    uid = conn.execute(
+        "INSERT INTO users (user_name, password_hash, email, role) VALUES (%s, %s, %s, 'User') RETURNING user_id",
+        ("settlement_test", "x" * 60, "settlement-test@example.test"),
+    ).fetchone()["user_id"]
+    conn.execute("INSERT INTO account (user_id, available_cash) VALUES (%s, 1000000)", (uid,))
+    return conn.execute(
+        """INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date)
+           VALUES (%s, 'TSTJOB', '買', 100, 1, %s, %s) RETURNING order_uid""", (uid, at(d, 14), d),
+    ).fetchone()["order_uid"]
 
 
 @pytest.fixture
@@ -41,98 +51,74 @@ def db(conn, monkeypatch):
     return conn
 
 
-def run_record(conn, d):
-    return conn.execute("SELECT * FROM settlement_run WHERE trade_date = %s", (d,)).fetchone()
-
-
-def test_catch_up_finds_hole_before_first_recorded_run(db):
+def test_catch_up_finds_missing_prices_between_imported_days(db):
     insert_price(db, TUE)
-    db.execute("INSERT INTO settlement_run (trade_date, status, started_at) VALUES (%s, %s, %s)",
-               (TUE, RUN_DONE, at(TUE, 15)))
-
     assert jobs._due_days(db, at(TUE, 16)) == [MON]
-
-
-def test_catch_up_retries_failure_with_prices_already_imported(db, monkeypatch):
-    insert_price(db, MON)
-    fetch = Mock(side_effect=AssertionError("already imported"))
-    settle = Mock(side_effect=[RuntimeError("temporary failure"), None])
-    monkeypatch.setattr(prices, "import_daily_prices", fetch)
-    monkeypatch.setattr(jobs.settlement, "settle_day", settle)
-
-    jobs.run_for_date(MON)
-    assert run_record(db, MON)["status"] == RUN_FAILED
-    assert not market.market_status(db, at(MON, 16)).can_place_order
-    assert not market.market_status(db, at(TUE, 9)).can_place_order
-
-    jobs.catch_up()
-    jobs.catch_up()
-    assert run_record(db, MON)["status"] == RUN_DONE
-    assert run_record(db, MON)["price_rows"] == 1
-    assert market.order_belong_date(db, at(MON, 16)) == TUE
-    assert settle.call_count == 2
-    fetch.assert_not_called()
 
 
 def test_empty_market_data_never_starts_settlement(db, monkeypatch):
     settle = Mock()
     monkeypatch.setattr(jobs.settlement, "settle_day", settle)
     monkeypatch.setattr(prices, "fetch_mi_index", lambda _day: {"stat": "no prices"})
-    # An older version recorded this as complete even though the date had no prices.
-    db.execute("INSERT INTO settlement_run (trade_date, status, started_at) VALUES (%s, %s, %s)",
-               (MON, RUN_DONE, at(MON, 15)))
 
-    jobs.catch_up()
-    record = run_record(db, MON)
-    assert record["status"] == RUN_FAILED
-    assert record["price_rows"] == 0
-    assert "行情匯入失敗" in record["message"]
-    assert market.market_status(db, at(MON, 16)).phase == market.SETTLING
+    with pytest.raises(RuntimeError, match="2099-11-30"):
+        jobs.catch_up()
+    assert jobs._due_days(db, at(MON, 16)) == [MON]
+    assert not market.market_status(db, at(MON, 16)).can_place_order
+    assert not market.market_status(db, at(TUE, 9)).can_place_order
     settle.assert_not_called()
 
     insert_price(db, MON)
     jobs.catch_up()
-    assert run_record(db, MON)["status"] == RUN_DONE
-    settle.assert_called_once_with(db, MON)
+    assert market.order_belong_date(db, at(MON, 16)) == TUE
+    settle.assert_not_called()
 
 
-def test_catch_up_resumes_orphaned_run_and_checks_pending_orders(db, monkeypatch):
+def test_catch_up_retries_failed_or_incomplete_settlement_without_refetching(db, monkeypatch):
     insert_price(db, MON)
-    db.execute("INSERT INTO settlement_run (trade_date, status, started_at) VALUES (%s, %s, %s)",
-               (MON, RUN_RUNNING, at(MON, 15)))
-    uid = db.execute(
-        "INSERT INTO users (user_name, password_hash, email, role) VALUES (%s, %s, %s, 'User') RETURNING user_id",
-        ("settlement_test", "x" * 60, "settlement-test@example.test"),
-    ).fetchone()["user_id"]
-    db.execute("INSERT INTO account (user_id, available_cash) VALUES (%s, 1000000)", (uid,))
-    pending = db.execute(
-        """
-        INSERT INTO orders (user_id, security_id, side, price, quantity, submit_time, belong_date)
-        VALUES (%s, 'TSTJOB', '買', 100, 1, %s, %s) RETURNING order_uid
-        """,
-        (uid, at(MON, 14), MON),
-    ).fetchone()["order_uid"]
-    monkeypatch.setattr(jobs.settlement, "settle_day", Mock())
-    jobs.catch_up()
-    assert run_record(db, MON)["status"] == RUN_FAILED
-    assert "1 筆待成交" in run_record(db, MON)["message"]
+    pending = insert_pending(db, MON)
+    fetch = Mock(side_effect=AssertionError("already imported"))
+    monkeypatch.setattr(prices, "import_daily_prices", fetch)
+    settle = Mock(side_effect=[RuntimeError("temporary failure"), SettleResult(0, 0)])
+    monkeypatch.setattr(jobs.settlement, "settle_day", settle)
 
-    def settle(conn, _day):
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="2099-11-30"):
+            jobs.catch_up()
+        assert jobs._due_days(db, at(MON, 16)) == [MON]
+        assert not market.market_status(db, at(MON, 16)).can_place_order
+        assert not market.market_status(db, at(TUE, 9)).can_place_order
+    assert settle.call_count == 2
+
+    def settle_pending(conn, _day):
         conn.execute("UPDATE orders SET status = %s WHERE order_uid = %s", (ORDER_EXPIRED, pending))
+        return SettleResult(0, 1)
 
-    monkeypatch.setattr(jobs.settlement, "settle_day", settle)
+    monkeypatch.setattr(jobs.settlement, "settle_day", Mock(side_effect=settle_pending))
     jobs.catch_up()
-    assert run_record(db, MON)["status"] == RUN_DONE
-    assert run_record(db, MON)["expired_count"] == 1
+    jobs.catch_up()
+    jobs.settlement.settle_day.assert_called_once_with(db, MON)
+    assert jobs._due_days(db, at(MON, 16)) == []
+    assert market.order_belong_date(db, at(MON, 16)) == TUE
+    fetch.assert_not_called()
 
 
-def test_concurrent_worker_cannot_claim_same_day(db, monkeypatch):
-    settle = Mock()
-    monkeypatch.setattr(jobs.settlement, "settle_day", settle)
+def test_catch_up_continues_to_next_date_after_failure(db, monkeypatch):
+    monkeypatch.setattr(clock, "now", lambda: at(TUE, 16))
+    run = Mock(side_effect=[RuntimeError("temporary failure"), None])
+    monkeypatch.setattr(jobs, "run_for_date", run)
+
+    with pytest.raises(RuntimeError, match="2099-11-30"):
+        jobs.catch_up()
+    assert [call.args[0] for call in run.call_args_list] == [MON, TUE]
+
+
+def test_concurrent_worker_cannot_lock_same_day(db, monkeypatch):
+    fetch = Mock()
+    monkeypatch.setattr(prices, "import_daily_prices", fetch)
     lock = (jobs.SETTLEMENT_LOCK_NAMESPACE, MON.toordinal())
     with connect_direct() as other:
         other.execute("SELECT pg_advisory_lock(%s, %s)", lock)
         jobs.run_for_date(MON)
 
-    assert run_record(db, MON) is None
-    settle.assert_not_called()
+    fetch.assert_not_called()

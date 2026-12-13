@@ -149,22 +149,4 @@ CREATE TABLE trade (
     trade_time       timestamp      NOT NULL
 );
 
--- ---------------------------------------------------------------------
--- SETTLEMENT_RUN  (added in implementation; not in the proposal)
--- One row per trading day processed by the automatic 15:00 job.
--- Prices can be present before settlement finishes. A failed run is kept
--- here until a retry finishes, and an advisory lock serializes attempts.
--- ---------------------------------------------------------------------
-CREATE TABLE settlement_run (
-    trade_date      date          PRIMARY KEY
-                    REFERENCES trading_calendar (calendar_date) ON DELETE RESTRICT ON UPDATE CASCADE,
-    status          varchar(10)   NOT NULL CHECK (status IN ('執行中', '完成', '失敗')),
-    started_at      timestamp     NOT NULL,
-    finished_at     timestamp,
-    price_rows      integer       NOT NULL DEFAULT 0,     -- DAILY_PRICE rows available for the day
-    filled_count    integer       NOT NULL DEFAULT 0,     -- orders -> 已成交
-    expired_count   integer       NOT NULL DEFAULT 0,     -- orders -> 已失效
-    message         text
-);
-
 COMMIT;

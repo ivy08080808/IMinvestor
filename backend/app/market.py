@@ -36,7 +36,6 @@ from app.constants import (
     MARKET_CLOSE,
     MARKET_OPEN,
     ORDER_PENDING,
-    RUN_DONE,
     SETTLEMENT_TIME,
 )
 from app.errors import AppError
@@ -107,24 +106,22 @@ def latest_due_trade_date(conn: psycopg.Connection, t: datetime) -> Optional[dat
     return row["d"]
 
 
-def _settlement_ready(conn: psycopg.Connection, d: date, *, allow_backfill: bool) -> bool:
-    row = conn.execute(
-        """
-        SELECT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(d)s)
-           AND NOT EXISTS (SELECT 1 FROM orders WHERE belong_date = %(d)s AND status = %(pending)s)
-           AND COALESCE(
-               (SELECT status = %(done)s FROM settlement_run WHERE trade_date = %(d)s),
-               %(allow_backfill)s
-           ) AS ready
-        """,
-        {"d": d, "done": RUN_DONE, "pending": ORDER_PENDING, "allow_backfill": allow_backfill},
-    ).fetchone()
-    return row["ready"]
+def has_daily_prices(conn: psycopg.Connection, d: date) -> bool:
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %s) AS available", (d,),
+    ).fetchone()["available"]
 
 
 def settlement_finished(conn: psycopg.Connection, d: date) -> bool:
-    """Return whether the 15:00 job completed with prices and no pending orders."""
-    return _settlement_ready(conn, d, allow_backfill=False)
+    """A trading day is ready when it has prices and no pending orders."""
+    row = conn.execute(
+        """
+        SELECT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(d)s)
+           AND NOT EXISTS (SELECT 1 FROM orders WHERE belong_date = %(d)s AND status = %(pending)s) AS ready
+        """,
+        {"d": d, "pending": ORDER_PENDING},
+    ).fetchone()
+    return row["ready"]
 
 
 def latest_price_date(conn: psycopg.Connection) -> Optional[date]:
@@ -204,7 +201,7 @@ def order_belong_date(conn: psycopg.Connection, t: datetime) -> date:
         raise AppError("SETTLING", "請待今日行情匯入及結算完成後再下單。", status_code=409)
     if phase != SETTLED:
         previous = latest_due_trade_date(conn, t)
-        if previous is not None and not _settlement_ready(conn, previous, allow_backfill=True):
+        if previous is not None and not settlement_finished(conn, previous):
             raise AppError("SETTLING", f"{previous} 的行情或結算尚未完成，暫停下單。", status_code=409)
     if phase in (PRE_OPEN, OPEN, CLOSED):
         return t.date()

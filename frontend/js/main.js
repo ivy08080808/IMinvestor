@@ -6,7 +6,7 @@ import {
   LoginPage, MarketPage, SecurityPage, WatchlistPage, OrdersPage, TradesPage, PortfolioPage,
 } from './pages/user.js';
 import {
-  AdminSecuritiesPage, AdminCalendarPage, AdminUsersPage, AdminStatsPage, AdminSettlementPage,
+  AdminSecuritiesPage, AdminCalendarPage, AdminUsersPage, AdminStatsPage, AdminOverdueOrdersPage,
 } from './pages/admin.js';
 
 // path pattern -> { component, role } ; role: null = public, 'User', 'Admin', 'any'
@@ -22,13 +22,13 @@ const ROUTES = [
   { path: '/admin/calendar', component: AdminCalendarPage, role: 'Admin' },
   { path: '/admin/users', component: AdminUsersPage, role: 'Admin' },
   { path: '/admin/stats', component: AdminStatsPage, role: 'Admin' },
-  { path: '/admin/settlement', component: AdminSettlementPage, role: 'Admin' },
+  { path: '/admin/settlement', component: AdminOverdueOrdersPage, role: 'Admin' },
 ];
 
 const NAV = {
   User: [['#/market', '行情'], ['#/watchlist', '自選股'], ['#/portfolio', '庫存'], ['#/orders', '委託'], ['#/trades', '成交／資金']],
   Admin: [['#/market', '行情'], ['#/admin/securities', '證券'], ['#/admin/calendar', '交易日曆'],
-          ['#/admin/users', '使用者'], ['#/admin/stats', '統計'], ['#/admin/settlement', '自動結算']],
+          ['#/admin/users', '使用者'], ['#/admin/stats', '統計'], ['#/admin/settlement', '逾時委託']],
 };
 
 function match(hashPath) {

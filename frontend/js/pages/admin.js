@@ -1,10 +1,11 @@
 // Admin (業務經營者) pages. Owner: 模組 D (UI) — data comes from the API only.
-import { ref } from '../vue.js';
+import { nextTick, ref, watch } from '../vue.js';
 import { api } from '../api.js';
+import { market } from '../store.js';
 import { useLoader, usePagedLoader } from '../useLoader.js';
 import { ErrorBox } from '../components.js';
 import { CATEGORIES, SECURITY_STATUS, ACCOUNT_STATUS } from '../constants.js';
-import { money, dt, pct, isoDate } from '../format.js';
+import { money, price, dt, pct, isoDate } from '../format.js';
 
 export const AdminSecuritiesPage = {
   components: { ErrorBox },
@@ -158,21 +159,52 @@ export const AdminStatsPage = {
     </div>`,
 };
 
-export const AdminSettlementPage = {
+export const AdminOverdueOrdersPage = {
   components: { ErrorBox },
-  setup() { return { list: useLoader(() => api.admin.settlementRuns(365)), dt, money }; },
+  setup() {
+    const selected = ref(null);
+    const detailTitle = ref(null);
+    const days = usePagedLoader((limit, offset) => api.admin.overdueOrderDays(limit, offset));
+    const orders = usePagedLoader((limit, offset, date) => date ? api.admin.overdueOrders(date, limit, offset) : []);
+    async function open(date) {
+      selected.value = selected.value === date ? null : date;
+      if (!selected.value) return;
+      orders.search(selected.value);
+      await nextTick();
+      detailTitle.value?.focus();
+    }
+    watch(() => market.tick, () => {
+      days.refresh();
+      if (!selected.value || orders.loading.value) return;
+      if (orders.data.value?.filter === selected.value) orders.refresh();
+      else orders.search(selected.value);
+    });
+    return { selected, detailTitle, days, orders, open, dt, money, price };
+  },
   template: `
-    <div><h1>每日自動結算紀錄</h1>
-      <p class="muted">每個交易日 15:00 系統自動抓取當日行情一次並結算，無手動操作。</p>
-      <ErrorBox :error="list.error.value" />
-      <TableScroll v-if="list.data.value" label="自動結算紀錄表" :rows="list.data.value" v-slot="{ rows }">
-        <table><thead><tr><th>交易日</th><th>狀態</th><th>開始</th><th>結束</th>
-          <th>匯入行情</th><th>成交</th><th>失效</th><th>訊息</th></tr></thead>
-          <tbody><tr v-for="r in rows" :key="r.trade_date">
-            <td>{{ r.trade_date }}</td><td>{{ r.status }}</td><td>{{ dt(r.started_at) }}</td><td>{{ dt(r.finished_at) }}</td>
-            <td>{{ money(r.price_rows) }}</td><td>{{ money(r.filled_count) }}</td><td>{{ money(r.expired_count) }}</td>
-            <td>{{ r.message || '' }}</td></tr>
-            <tr v-if="!rows.length"><td colspan="8" class="muted">尚無紀錄</td></tr></tbody></table>
+    <div><h1>逾時未結算委託</h1>
+      <p class="muted">歸屬日台北時間 17:00 起，仍待成交的委託會列在此處。點選日期查看明細。</p>
+      <ErrorBox :error="days.error.value" />
+      <TableScroll v-if="days.data.value" label="逾時委託歸屬日" :remote-page="days.data.value"
+        :loading="days.loading.value" @change-page="days.goTo" v-slot="{ rows }">
+        <table><thead><tr><th>歸屬日</th><th>逾時未結算筆數</th></tr></thead>
+          <tbody><tr v-for="day in rows" :key="day.belong_date">
+            <td><button class="link" :aria-expanded="selected === day.belong_date" @click="open(day.belong_date)">
+              {{ day.belong_date }}</button></td><td>{{ money(day.pending_count) }}</td></tr>
+            <tr v-if="!rows.length"><td colspan="2" class="muted">目前沒有逾時未結算的委託</td></tr></tbody></table>
       </TableScroll>
+      <section v-if="selected" class="card" aria-labelledby="overdue-order-title">
+        <h2 id="overdue-order-title" ref="detailTitle" tabindex="-1">{{ selected }} 逾時委託明細</h2>
+        <ErrorBox :error="orders.error.value" />
+        <TableScroll v-if="orders.data.value?.filter === selected" label="逾時委託明細表" :remote-page="orders.data.value"
+          :loading="orders.loading.value" @change-page="orders.goTo" v-slot="{ rows }">
+          <table><thead><tr><th>使用者</th><th>證券</th><th>買賣</th><th>價格</th><th>股數</th><th>送出時間</th></tr></thead>
+            <tbody><tr v-for="o in rows" :key="o.order_uid">
+              <td>{{ o.user_name }}</td><td>{{ o.security_id }} {{ o.security_name }}</td><td>{{ o.side }}</td>
+              <td>{{ price(o.price) }}</td><td>{{ money(o.quantity) }}</td><td>{{ dt(o.submit_time) }}</td></tr>
+              <tr v-if="!rows.length"><td colspan="6" class="muted">這一天已無逾時委託</td></tr></tbody></table>
+        </TableScroll>
+        <p v-else-if="orders.loading.value" role="status" class="muted">載入明細中…</p>
+      </section>
     </div>`,
 };

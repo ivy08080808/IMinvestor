@@ -8,7 +8,6 @@ CONSISTENT, by driving the real engine day by day instead of inserting rows:
             place orders via order_service.place_order(conn, ...) with
             clock.now monkeypatched to a time on d before 15:00
         settlement.settle_day(conn, d)
-        INSERT INTO settlement_run (trade_date, status='完成', ...)  # history
 
 Depends on 模組 A (prices) and 模組 B (place_order, settle_day).
 Also generate MongoDB behaviour events (search / view_security) with

@@ -16,12 +16,13 @@ from app.schemas import (
     CalendarDayIn,
     CalendarDayOut,
     OrderOut,
+    OverdueOrderDayOut,
+    OverdueOrderOut,
     PortfolioOut,
     SecurityOut,
     SecurityStatsOut,
     SecurityUpdateIn,
     SecurityUpsertIn,
-    SettlementRunOut,
     TradeOut,
     UserSummaryOut,
 )
@@ -120,8 +121,13 @@ def security_stats(date_from: Optional[date] = Query(None, alias="from"),
     return admin_service.security_stats(conn, start, end, limit)
 
 
-@router.get("/settlement-runs", response_model=List[SettlementRunOut])
-def settlement_runs(limit: int = Query(30, ge=1, le=365),
-                    conn: psycopg.Connection = Depends(get_conn)) -> list:
-    """History of the automatic 15:00 jobs (read-only; there is no manual trigger)."""
-    return admin_service.list_settlement_runs(conn, limit)
+@router.get("/overdue-orders", response_model=List[OverdueOrderDayOut])
+def overdue_order_days(limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
+                       conn: psycopg.Connection = Depends(get_conn)) -> list:
+    return admin_service.list_overdue_order_days(conn, limit, offset)
+
+
+@router.get("/overdue-orders/{belong_date}", response_model=List[OverdueOrderOut])
+def overdue_orders(belong_date: date, limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0),
+                   conn: psycopg.Connection = Depends(get_conn)) -> list:
+    return admin_service.list_overdue_orders(conn, belong_date, limit, offset)

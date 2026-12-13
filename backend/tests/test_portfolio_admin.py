@@ -9,6 +9,33 @@ from app.services import admin_service, order_service, portfolio_service, settle
 from test_orders import FRI, MON, add_bar, hold, place, rejected
 
 
+def test_admin_overdue_orders_use_belong_date_and_taipei_cutoff(tdb, monkeypatch):
+    previous_date = date(2031, 1, 2)
+    previous, today, today_second, future, cancelled = [place(tdb) for _ in range(5)]
+    for order, assigned in ((previous, previous_date), (future, MON)):
+        tdb.execute("UPDATE orders SET belong_date = %s WHERE order_uid = %s", (assigned, order["order_uid"]))
+    order_service.cancel_order(tdb, 1, cancelled["order_uid"])
+
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 3, 16, 59, 59))
+    assert admin_service.list_overdue_order_days(tdb) == [{"belong_date": previous_date, "pending_count": 1}]
+    assert admin_service.list_overdue_orders(tdb, FRI) == []
+    assert admin_service.list_overdue_orders(tdb, MON) == []
+
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 3, 17, 0))
+    days = admin_service.list_overdue_order_days(tdb)
+    assert days == [{"belong_date": FRI, "pending_count": 2}, {"belong_date": previous_date, "pending_count": 1}]
+    assert admin_service.list_overdue_order_days(tdb, limit=1, offset=1) == days[1:]
+    rows = admin_service.list_overdue_orders(tdb, FRI)
+    assert {o["order_uid"] for o in rows} == {today["order_uid"], today_second["order_uid"]}
+    assert {o["user_name"] for o in rows} == {"trader"}
+    assert admin_service.list_overdue_orders(tdb, FRI, limit=1, offset=1) == rows[1:]
+
+    for row in rows:
+        order_service.cancel_order(tdb, 1, row["order_uid"])
+    assert admin_service.list_overdue_orders(tdb, FRI) == []
+    assert admin_service.list_overdue_order_days(tdb) == days[1:]
+
+
 def test_portfolio_profit_and_missing_quotes(tdb):
     hold(tdb, qty=100, cost=90)
     hold(tdb, qty=1, sid="NOPRICE", cost=30)
@@ -128,9 +155,10 @@ def test_admin_calendar_moves_pending_orders_to_next_trading_day(tdb, monkeypatc
         "calendar_date": MON, "is_trading_day": False,
     }
 
-    assert order_service.list_orders(tdb, 1) == [
-        dict(sell, belong_date=next_day), dict(buy, belong_date=next_day), cancelled,
-    ]
+    expected = [dict(sell, belong_date=next_day), dict(buy, belong_date=next_day), cancelled]
+    assert {o["order_uid"]: o for o in order_service.list_orders(tdb, 1)} == {
+        o["order_uid"]: o for o in expected
+    }
     assert portfolio_service.get_account(tdb, 1) == account
     assert tdb.execute("SELECT quantity, frozen_quantity FROM holding").fetchone() == holding
     assert settlement.settle_day(tdb, MON) == settlement.SettleResult(0, 0)

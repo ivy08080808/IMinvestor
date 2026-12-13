@@ -86,6 +86,8 @@ export const api = {
     userOrders: (userId, status) => request('GET', `/api/admin/users/${userId}/orders`, { query: { status } }),
     userTrades: (userId) => request('GET', `/api/admin/users/${userId}/trades`),
     securityStats: (from, to, limit = 50) => request('GET', '/api/admin/stats/securities', { query: { from, to, limit } }),
-    settlementRuns: (limit = 30) => request('GET', '/api/admin/settlement-runs', { query: { limit } }),
+    overdueOrderDays: (limit, offset) => request('GET', '/api/admin/overdue-orders', { query: { limit, offset } }),
+    overdueOrders: (date, limit, offset) =>
+      request('GET', `/api/admin/overdue-orders/${encodeURIComponent(date)}`, { query: { limit, offset } }),
   },
 };

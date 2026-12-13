@@ -43,11 +43,6 @@ CATEGORY_STOCK = 1      # 普通股, tax 0.3%
 CATEGORY_ETF = 2        # ETF, tax 0.1%
 CATEGORY_BOND_ETF = 3   # 債券ETF, tax 0%
 
-# ---- Settlement run status ---------------------------------------------------
-RUN_RUNNING = "執行中"
-RUN_DONE = "完成"
-RUN_FAILED = "失敗"
-
 # ---- Money rules (report §1.1.1 (四)) -----------------------------------------
 INITIAL_CASH = Decimal("1000000.00")
 COMMISSION_RATE = Decimal("0.001425")
@@ -59,3 +54,4 @@ TIMEZONE = "Asia/Taipei"
 MARKET_OPEN = time(9, 0)
 MARKET_CLOSE = time(13, 30)
 SETTLEMENT_TIME = time(15, 0)             # order cut-off AND automatic job time
+SETTLEMENT_OVERDUE_TIME = time(17, 0)     # admin backlog, after the fourth scheduled attempt

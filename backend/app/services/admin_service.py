@@ -6,7 +6,7 @@ Users are never deleted: freezing the ACCOUNT is the only way to disable one
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 import psycopg
@@ -15,7 +15,7 @@ from psycopg import sql
 from psycopg.errors import ForeignKeyViolation, NumericValueOutOfRange, UniqueViolation
 
 from app import clock, market
-from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING
+from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SETTLEMENT_OVERDUE_TIME
 from app.errors import AppError
 from app.services.quote_service import _escape_like
 
@@ -178,16 +178,39 @@ def security_stats(
     ).fetchall()
 
 
-# ---- automation visibility (framework-owned, implemented) ---------------------
-def list_settlement_runs(conn: psycopg.Connection, limit: int = 30) -> List[Dict[str, Any]]:
-    """Recent automatic 15:00 runs, newest first (``SettlementRunOut`` dicts)."""
+# ---- overdue orders ----------------------------------------------------------
+def _overdue_through() -> date:
+    now = clock.now()
+    return now.date() if now.time() >= SETTLEMENT_OVERDUE_TIME else now.date() - timedelta(days=1)
+
+
+def list_overdue_order_days(
+    conn: psycopg.Connection, limit: int = 50, offset: int = 0
+) -> List[Dict[str, Any]]:
+    """Count pending orders per overdue belong date, newest date first."""
     return conn.execute(
         """
-        SELECT trade_date, status, started_at, finished_at,
-               price_rows, filled_count, expired_count, message
-        FROM settlement_run
-        ORDER BY trade_date DESC
-        LIMIT %s
+        SELECT belong_date, COUNT(*) AS pending_count FROM orders
+        WHERE belong_date <= %s AND status = %s
+        GROUP BY belong_date ORDER BY belong_date DESC LIMIT %s OFFSET %s
         """,
-        (limit,),
+        (_overdue_through(), ORDER_PENDING, limit, offset),
+    ).fetchall()
+
+
+def list_overdue_orders(
+    conn: psycopg.Connection, belong_date: date, limit: int = 50, offset: int = 0
+) -> List[Dict[str, Any]]:
+    """Return only orders that are still pending on the requested overdue date."""
+    if belong_date > _overdue_through():
+        return []
+    return conn.execute(
+        """
+        SELECT o.order_uid, u.user_name, o.security_id, s.security_name, o.side,
+               o.price, o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
+        FROM orders o JOIN users u USING (user_id) JOIN security s USING (security_id)
+        WHERE o.belong_date = %s AND o.status = %s
+        ORDER BY o.submit_time DESC, o.order_uid DESC LIMIT %s OFFSET %s
+        """,
+        (belong_date, ORDER_PENDING, limit, offset),
     ).fetchall()

@@ -120,7 +120,10 @@
 | GET | `/api/admin/users/{id}/orders` | 任一使用者委託（共用 B 的 service） | ✅ |
 | GET | `/api/admin/users/{id}/trades` | 任一使用者成交（共用 C 的 service） | ✅ |
 | GET | `/api/admin/stats/securities?from=&to=` | 個股委託數、成交數、成交率 | ✅ |
-| GET | `/api/admin/settlement-runs` | 每日 15:00 自動結算紀錄（唯讀） | ✅ |
+| GET | `/api/admin/overdue-orders?limit=&offset=` | 按歸屬日彙總逾時筆數，日期新到舊 `OverdueOrderDayOut[]` | ✅ |
+| GET | `/api/admin/overdue-orders/{belong_date}?limit=&offset=` | 指定日期的逾時委託明細，含使用者名稱 `OverdueOrderOut[]` | ✅ |
+
+歸屬日台北時間 17:00 起，狀態仍為「待成交」的委託列為逾時。`belong_date` 格式為 `YYYY-MM-DD`，查詢尚未逾時或已無待成交委託的日子回傳空陣列。
 
 設定休市時只更新待成交委託的 `belong_date`，並保留原本的價格、股數與凍結。若有待成交委託但找不到已登錄的下一個交易日，回傳 `CALENDAR_MISSING`，日曆與委託都維持原值。
 

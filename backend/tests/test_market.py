@@ -55,10 +55,6 @@ def test_belong_date_before_and_at_cutoff(cal: psycopg.Connection) -> None:
 
 
 def test_after_settlement_goes_to_next_trading_day(cal: psycopg.Connection) -> None:
-    cal.execute(
-        "INSERT INTO settlement_run (trade_date, status, started_at) VALUES (%s, '完成', %s)",
-        (FRI, at(FRI, 15, 0)),
-    )
     assert market.phase_at(cal, at(FRI, 15, 1)) == market.SETTLED
     assert market.order_belong_date(cal, at(FRI, 15, 1)) == MON     # skips the weekend
 

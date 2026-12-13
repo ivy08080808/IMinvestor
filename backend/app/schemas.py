@@ -58,17 +58,6 @@ class ChangePasswordIn(BaseModel):
 # ---------------------------------------------------------------------------
 # Market clock
 # ---------------------------------------------------------------------------
-class SettlementRunOut(BaseModel):
-    trade_date: date
-    status: Literal["執行中", "完成", "失敗"]
-    started_at: datetime
-    finished_at: Optional[datetime] = None
-    price_rows: int
-    filled_count: int
-    expired_count: int
-    message: Optional[str] = None
-
-
 class MarketStatusOut(BaseModel):
     now: datetime
     today: date
@@ -172,6 +161,15 @@ class OrderOut(BaseModel):
     belong_date: date
     status: OrderStatus
     expiry_reason: Optional[OrderExpiryReason] = None
+
+
+class OverdueOrderDayOut(BaseModel):
+    belong_date: date
+    pending_count: int
+
+
+class OverdueOrderOut(OrderOut):
+    user_name: str
 
 
 class TradeOut(BaseModel):
