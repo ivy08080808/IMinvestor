@@ -308,7 +308,7 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 
 然而，在交易日曆固定且委託歸屬日完全由送出時間決定的前提下，ORDERS 存在 \id{submit_time} $\rightarrow$ \id{belong_date}。由於 \id{submit_time} 並非 superkey，且 \id{belong_date} 為 non-prime attribute，因此 ORDERS 不滿足 3NF。我們仍保留 \id{belong_date}，以便每日結算直接依歸屬交易日篩選委託，避免重複推算。若交易日曆發生異動，我們也透過交易管理機制同步更新相關委託，以維護資料一致性。
 
-在 BCNF 方面，每個 nontrivial FD $X \rightarrow Y$ 的 determinant $X$ 皆須為 superkey。依表 11 所列的 FD，除 ORDERS 中刻意保留的 \id{submit_time} $\rightarrow$ \id{belong_date} 外，其餘 FD 的左方皆為 candidate key，因此除 ORDERS 外，其餘九個關聯皆滿足 BCNF。
+在 BCNF 方面，每個 nontrivial FD $X \rightarrow Y$ 的 determinant $X$ 皆須為 superkey。依前述 FD 分析，除 ORDERS 中刻意保留的 \id{submit_time} $\rightarrow$ \id{belong_date} 外，其餘 FD 的左方皆為 candidate key，因此除 ORDERS 外，其餘九個關聯皆滿足 BCNF。
 
 在 4NF 方面，每個 nontrivial multivalued dependency（MVD）$X \twoheadrightarrow Y$ 的 determinant $X$ 皆須為 superkey。MVD 通常源於同一關聯中存在多組彼此獨立的多值事實。本系統將使用者的持股、自選股與委託分別存放於 HOLDING、WATCHLIST 與 ORDERS，避免獨立多值事實混合儲存。WATCHLIST 雖存在 \id{user_id} $\twoheadrightarrow$ \id{security_id}，但兩者已構成該關聯的全部屬性，故屬於 trivial MVD。依據上述 FD 與 MVD 分析，除 ORDERS 外，其餘九個關聯皆滿足 4NF。
 
