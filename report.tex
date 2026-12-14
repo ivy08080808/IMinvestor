@@ -1,0 +1,883 @@
+% !TEX program = xelatex
+\documentclass[11pt,a4paper]{article} % 規範：最多二十面 A4 紙。
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{fullpage}
+\usepackage{listings}
+\usepackage{url}
+\usepackage{multirow}
+\usepackage{float}       % 為了讓表格緊密
+\usepackage{adjustbox}   % 表格太寬時才縮小
+\usepackage[hidelinks]{hyperref} % 超連結
+
+% for Chinese
+\usepackage{fontspec}                    % 加這個就可以設定字體
+\usepackage{xeCJK}  % 讓中英文字體分開設置
+\setCJKmainfont{Noto Serif CJK TC}                  % 設定中文為系統上的字型，而英文不去更動，使用原 TeX 字型
+% \setCJKmainfont{mingliu0.ttc}          % 在 overleaf 用的Noto Serif CJK TC
+\setCJKsansfont{Noto Serif CJK TC}
+\setCJKmonofont{Noto Serif CJK TC}
+\renewcommand{\baselinestretch}{1.15}
+
+\parskip=5pt
+\setlength{\emergencystretch}{3em} % 讓含有 \verb 的段落比較不會超出邊界
+\parindent=22pt
+
+\definecolor{emphOrange}{RGB}{247, 80, 0}
+\definecolor{stringGray}{RGB}{109, 109, 109}
+\definecolor{commentGreen}{RGB}{0, 96, 0}
+
+\lstset{
+  belowcaptionskip=0.5\baselineskip,
+  breaklines=true,
+  frame=L,
+  language=SQL,
+  showstringspaces=false,
+  basicstyle=\linespread{1.0}\ttfamily\footnotesize,
+  aboveskip=4pt,
+  belowskip=4pt,
+  keywordstyle=\bfseries\color{blue},
+  morekeywords={RETURNING, LATERAL, ILIKE, CONFLICT, NOTHING, FILTER, OVER, NTILE, COALESCE, RESTRICT, CASCADE, ROLLBACK, COMMIT, BEGIN, WITH, EXISTS},
+  commentstyle=\color{commentGreen},
+  stringstyle=\color{stringGray},
+  captionpos=b,
+}
+
+% "摘要", "表", "圖", "參考文獻"
+\renewcommand{\abstractname}{\bf 摘要}
+\renewcommand{\tablename}{表}
+\renewcommand{\figurename}{圖}
+\renewcommand{\lstlistingname}{程式碼}
+\renewcommand{\refname}{\bf 參考文獻}
+
+
+
+
+\usepackage{tabularx,longtable,array}
+% Consistent full-width data dictionary and reference tables.
+\newcolumntype{D}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\dictstyle}{\small\setlength{\tabcolsep}{3pt}\renewcommand{\arraystretch}{1.12}}
+\newcommand{\pending}[1]{\textcolor{emphOrange}{【待核對：#1】}}
+\newcommand{\id}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\videoURL}{} % TODO: 填入 YouTube URL
+
+\newcommand{\reportfigure}[3]{\begin{figure}[H]\centering\IfFileExists{#1}{\includegraphics[width=\linewidth,keepaspectratio]{#1}}{\fbox{\parbox[c][3.5cm][c]{.88\linewidth}{\centering 請置入 \texttt{\detokenize{#1}}}}}\caption{#2}\label{#3}\end{figure}}
+\begin{document}
+\begin{center}
+\textbf{\Large 資料庫管理（115-1）\\[5pt]期末報告：IMinvestor}\\[10pt]
+第 10 組\\
+侯采岑 B13705008\quad 呂卿華 B13705022\\
+黃柏琁 B13705027\quad 吳謙昀 B13705031\\
+
+\href{https://github.com/ivy08080808/IMinvestor}{GitHub 專案連結}、\ifx\videoURL\empty展示影片連結（待補）\else\href{\videoURL}{展示影片連結}\fi
+\end{center}
+\begin{abstract}
+IMinvestor 以臺灣證券交易所每日行情為基礎，設計虛擬資金、限價委託、盤後結算與投資績效查詢機制，提供無真實資金風險的投資練習環境。本專案以關聯式資料庫維護交易一致性，並以 MongoDB 記錄行為資料，以支援平台營運分析。
+\end{abstract}
+\section{系統分析}
+IMinvestor 是以臺灣證券交易所（TWSE）上市普通股與 ETF 每日行情為基礎的股票模擬交易平台。使用者註冊後取得虛擬資金，可查詢行情、管理自選股、送出限價委託及檢視投資績效。系統於每個交易日匯入行情後，依當日最高價與最低價判定成交，並更新資金及持股，提供投資練習環境。
+\subsection{系統的使用者}
+一般使用者（User）可查詢證券行情、維護自選股、送出及取消委託，並檢視資產與交易明細。業務經營者（Admin）負責證券與交易日曆維護、帳戶凍結與解凍，以及全站交易資料查詢。交易帳戶僅配置給 User。資料分析師直接透過資料庫執行營運分析。
+\subsection{系統功能}
+\subsubsection{交易規則}
+每位 User 註冊時取得新臺幣 1,000,000 元虛擬資金。交易標的限啟用的 TWSE 上市普通股及 ETF（含債券 ETF），最小交易單位為一股。系統採現金交易、整筆成交及即時交割，賣出限已持有股數。委託價須為正值、至多兩位小數，且位於歸屬交易日前最近一筆收盤價的上下 10\% 內。
+
+買進委託須預先凍結委託金額與手續費，賣出委託須凍結相應持股。交易日 15:00 前送出的委託歸屬當日；休市日或當日結算完成後送出的委託歸屬下一交易日。每日 15:00 起至結算完成，以及最近到期交易日仍待結算期間，暫停受理新委託。結算於交易日執行：買單價格嚴格大於當日最低價、賣單價格嚴格小於當日最高價時成交，成交價為委託價。其餘待成交委託於結算時失效，包含帳戶凍結或證券停用的情形。
+
+設委託價格為 $p$、股數為 $q$、成交金額為 $V=pq$，手續費與賣出交易稅分別為
+\[ F(V)=\max(1,\lfloor 0.001425V\rfloor),\qquad T(V,r)=\lfloor Vr\rfloor. \]
+普通股、ETF、債券 ETF 的稅率 $r$ 分別為 0.003、0.001、0。買進後以移動平均法計算平均成本：
+\[ c'=\frac{cq_0+V+F(V)}{q_0+q}. \]
+賣出後的已實現損益為 $V-F(V)-T(V,r)-cq$，平均成本不變。若持股歸零則保留紀錄。持股市值及未實現損益依最新收盤價 $m$ 即時計算：
+\[ P_{unrealized}=mq-F(mq)-T(mq,r)-cq. \]
+總資產為可用現金、凍結現金與持股市值之和；今日損益為前後兩筆收盤價差乘以目前股數。
+\subsubsection{給 User 的功能}
+\begin{enumerate}
+\item 註冊及登入：建立使用者與資金帳戶。
+\item 行情查詢：依代號或名稱搜尋證券，檢視最新及歷史行情。
+\item 自選股：加入、移除證券並檢視最新行情。
+\item 下單及取消：依餘額、持股、價格及狀態檢查建立委託；取消待成交委託並釋放凍結資源。
+\item 委託與成交查詢：檢視各狀態、費用、稅額及已實現損益。
+\item 庫存及資金查詢：檢視持股、成本、資產、可用與凍結現金。
+\end{enumerate}
+\subsubsection{給 Admin 的功能}
+\begin{enumerate}
+
+\item 管理證券資料：Admin 可新增、修改證券基本資料與所屬類別，並設定證券的啟停狀態。若需異動可停用原證券，填入代號、新名稱或類別後新增證券。名稱異動後，各查詢顯示更新後的名稱；類別異動後，歷史賣出明細的交易稅與淨收付金額、未實現損益及後續賣出成交均採現行稅率計算，已入帳資金、平均持股成本及已實現損益維持原值。
+
+\item 維護交易日曆及設定交易/休市日。
+\item 凍結或解凍帳戶、查詢使用者持股及交易紀錄。
+\item 查詢全站委託數、成交量、成交率及每日結算紀錄。
+\end{enumerate}
+
+\subsubsection{系統級指令}
+後端以 APScheduler 於交易日 15:00 啟動行情匯入及結算，並於啟動時及每五分鐘檢查待補跑或失敗的日期。結算優先使用既有當日行情；行情缺漏時記錄失敗並等待重試。交易日曆異動時，休市日的待成交委託順延至下一交易日。登入、證券搜尋及個股報價查詢皆記錄為行為事件。
+\section{系統設計}
+\subsection{ER Diagram}
+% 沿用計劃書第 5 頁原圖；下列差異須在正式繳交前更新圖檔。
+圖\ref{fig:er} 為 IMinvestor 的 ER Diagram。\id{USERS} 記錄使用者身分，角色（\id{role}）分為一般使用者（\id{User}）
+與管理員（\id{Admin}）。一般使用者透過 \id{ACCOUNT} 買賣證券。
+帳戶狀態（\id{status}）分為「啟用」與「凍結」：啟用帳戶可送出新委託，
+凍結帳戶無法送出新委託，但仍可取消既有的待成交委託。
+\id{HOLDING} 記錄各帳戶的持股股數（\id{quantity}）、
+已保留給待成交賣單的股數（\id{frozen_quantity}）、
+平均成本（\id{average_cost}）及最後更新時間（\id{updated_at}）。
+\id{WATCHLIST} 透過 \id{RECORD} 記錄使用者加入自選清單的證券。
+
+\id{SECURITY} 記錄證券代號（\id{security_id}）、證券名稱（\id{security_name}）
+及證券狀態（\id{status}）。證券狀態分為「啟用」與「停用」，
+停用中的證券不會顯示到前端，使用者也查不到該證券。每檔證券透過 \id{BELONGS_TO}
+歸屬於一個 \id{SECURITY_CATEGORY}。類別名稱（\id{category_name}）
+分為「普通股」、「ETF」與「債券ETF」，各類別以類別代號（\id{category_id}）
+識別，並統一設定賣出時適用的交易稅率（\id{tax_rate}）。
+
+\id{DAILY_PRICE} 透過 \id{HAS} 與 \id{ACCORDING_TO} 對應一檔證券
+及一個日期，記錄開盤價（\id{open_price}）、最高價（\id{high_price}）、
+最低價（\id{low_price}）、收盤價（\id{close_price}）及成交量（\id{volume}）。
+\id{TRADING_CALENDAR} 則記錄日期（\id{calendar_date}）及交易日標記
+（\id{is_trading_day}），以真值表示交易日、假值表示休市日。
+
+在交易委託方面，\id{ACCOUNT} 透過 \id{PLACES} 建立 \id{ORDERS}。
+每筆委託以 UUID（\id{order_uid}）識別，記錄買賣別（\id{side}，分為「買」與「賣」）、
+委託價（\id{price}）、委託股數（\id{quantity}）、送出時間（\id{submit_time}）
+及歸屬交易日（\id{belong_date}）。委託透過 \id{FOR_SECURITY} 指定標的證券，
+並透過 \id{BELONG_TO} 對應交易日曆。歸屬交易日決定結算時採用哪一天的行情。
+
+委託狀態（\id{status}）分為「待成交」、「已成交」、「已取消」及「已失效」。
+新委託建立後為待成交；符合成交條件時更新為已成交，使用者撤單後更新為已取消，
+結算判定委託無法成交時則更新為已失效，並記錄失效原因（\id{expiry_reason}），比如常見的買價未高於當日最低價等。
+成交的委託透過 \id{EXECUTES} 對應一筆 \id{TRADE}，記錄成交 UUID
+（\id{trade_uid}）與成交時間（\id{trade_time}），賣出成交時另記錄已實現損益
+（\id{realized_profit}）。
+
+\reportfigure{er_diagram.jpeg}{IMinvestor 的 ER Diagram}{fig:er}
+
+\subsection{Relational Database Schema Diagram}
+本系統包含十個關聯。USERS 的主鍵（Primary Key，PK）為 \id{user_id}。\id{role} 記錄使用者為 User 或 Admin，由於每位使用者僅具有一種角色，故直接作為單值屬性存放於 USERS。\id{password_hash} 儲存經 bcrypt 雜湊後的密碼，系統不儲存明文密碼。
+
+ACCOUNT 由使用者與資金帳戶之間的一對一關係轉換而來。由於 Admin 不具資金帳戶，為避免將資金欄位併入 USERS 而產生 NULL，故將 ACCOUNT 獨立為一個關聯，並以 \id{user_id} 同時作為主鍵與外部鍵（Foreign Key，FK），參考 USERS 的主鍵。僅角色為 User 者可擁有資金帳戶，此跨關聯限制透過 Trigger 檢查。使用者註冊時，\id{available_cash} 設為初始資金新臺幣 1,000,000 元。
+
+HOLDING 記錄使用者目前的持股，以 \id{user_id} 與 \id{security_id} 為複合主鍵，兩者亦為外部鍵，分別參考 ACCOUNT 與 SECURITY 的主鍵。每次成交後更新對應的持股紀錄；持股歸零時仍保留紀錄，以 \id{quantity} 為 0 表示已結清，日後再次買進同一證券時沿用該筆紀錄。
+
+WATCHLIST 由使用者與證券之間多對多的「關注」關係轉換而來，以 \id{user_id} 與 \id{security_id} 為複合主鍵及外部鍵，分別參考 ACCOUNT 與 SECURITY 的主鍵。由於 \id{user_id} 參考 ACCOUNT，僅 User 可建立自選股。各證券的最新行情由 DAILY\_PRICE 即時查詢，不重複儲存。
+
+ORDERS 以 \id{order_id} 為主鍵，外部鍵包含 \id{user_id}、\id{security_id} 及 \id{belong_date}，分別參考 ACCOUNT、SECURITY 與 TRADING\_CALENDAR 的主鍵。由於 \id{user_id} 參考 ACCOUNT 而非 USERS，故不具資金帳戶的 Admin 無法建立委託。
+
+TRADE 由委託與成交之間的一對一關係轉換而來，以 \id{trade_id} 為主鍵，\id{order_id} 為外部鍵並參考 ORDERS 的主鍵。由於系統不允許部分成交，每筆委託至多對應一筆成交，故將 \id{order_id} 設為 UNIQUE。成交價、成交股數分別等於委託價與委託股數，使用者及證券資訊亦可透過 \id{order_id} 取得，因此不重複儲存，以避免遞移相依。由於手續費率與各證券類別的交易稅率固定，成交金額、手續費及證券交易稅皆可由相關欄位計算，故不另外儲存。
+
+SECURITY\_CATEGORY 以 \id{category_id} 為主鍵，並以 \id{tax_rate} 記錄該類別固定的證券交易稅率。SECURITY 以 \id{security_id} 為主鍵，外部鍵 \id{category_id} 參考 SECURITY\_CATEGORY 的主鍵。
+
+DAILY\_PRICE 以 \id{security_id} 與 \id{trade_date} 為複合主鍵，兩者亦為外部鍵，分別參考 SECURITY 的 \id{security_id} 與 TRADING\_CALENDAR 的 \id{calendar_date}。系統僅匯入當日有成交的證券行情，若當日無某證券的行情資料，則系統將其視為停牌。
+
+TRADING\_CALENDAR 每個日期對應一筆紀錄，以 \id{calendar_date} 為主鍵，並透過 \id{is_trading_day} 記錄該日是否為交易日。
+
+\reportfigure{schema_diagram.png}{IMinvestor 的 Relational Database Schema Diagram}{fig:schema}
+
+\subsubsection{刪除策略與 referential triggers}
+帳戶與證券透過 status 欄位管理凍結及停用狀態，委託保留終態，持股歸零時保留紀錄。ACCOUNT、HOLDING、ORDERS、TRADE 等帳務相關關聯採 ON DELETE RESTRICT，以保存被參照的主檔及歷史交易資料。
+
+WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE CASCADE，使帳戶或證券實體刪除時同步清除對應的自選股。證券停用透過 status 欄位管理，原有自選關係仍保留。所有外部鍵採 ON UPDATE CASCADE，同步更新參照鍵值。
+
+本系統另設兩個 PL/pgSQL trigger：account\_role\_check 於帳戶新增或 user\_id 更新時驗證使用者角色；trade\_profit\_check 於成交紀錄新增或更新時驗證買進損益為 NULL、賣出損益為非 NULL。
+\subsection{Data Dictionary}
+資料字典記錄各欄位的名稱、意義、資料型態、鍵、限制及值域。所有外部鍵的 ON UPDATE 均為 CASCADE；下表逐一列出 ON DELETE。bigserial 為自動遞增的 bigint。
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{user\_\allowbreak id} & 使用者代號 & bigserial & PK & Not Null & \\
+\texttt{user\_\allowbreak name} & 使用者名稱 & varchar(20) &  & Not Null, Unique & \\
+\texttt{password\_\allowbreak hash} & 密碼雜湊值 & char(60) &  & Not Null & \\
+\texttt{email} & 使用者信箱 & varchar(50) &  & Not Null, Unique & \\
+\texttt{role} & 使用者權限 & varchar(10) &  & Not Null & User, Admin\\
+\bottomrule\end{tabularx}
+\caption{資料表 USERS 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{user\_\allowbreak id} & 使用者代號 & bigint & PK, FK: \texttt{USERS(\allowbreak user\_\allowbreak id)} & Not Null & \\
+\texttt{available\_\allowbreak cash} & 可用現金 & numeric(15,2) &  & Not Null & $\geq0$\\
+\texttt{frozen\_\allowbreak cash} & 凍結現金 & numeric(15,2) &  & Not Null & $\geq0$\\
+\texttt{status} & 狀態 & varchar(10) &  & Not Null & 啟用、凍結\\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+% 【異動】 原 CASCADE 改為 RESTRICT
+\texttt{user\_\allowbreak id:\allowbreak USERS(\allowbreak user\_\allowbreak id)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 ACCOUNT 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{user\_\allowbreak id} & 使用者代號 & bigint & PK, FK: \texttt{ACCOUNT(\allowbreak user\_\allowbreak id)} & Not Null & \\
+\texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & PK, FK: \texttt{SECURITY(\allowbreak security\_\allowbreak id)} & Not Null & \\
+\texttt{quantity} & 股數 & bigint &  & Not Null & $\geq0$\\
+\texttt{frozen\_\allowbreak quantity} & 凍結股數 & bigint &  & Not Null & $0\sim$ Quantity\\
+\texttt{average\_\allowbreak cost} & 平均成本 & numeric(14,4) &  & Not Null & $\geq0$\\
+\texttt{updated\_\allowbreak at} & 最後更新時間 & timestamp &  & Not Null & \\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+% 【異動】 原 CASCADE 改為 RESTRICT
+\texttt{user\_\allowbreak id:\allowbreak ACCOUNT(\allowbreak user\_\allowbreak id)} & RESTRICT & CASCADE\\
+\texttt{security\_\allowbreak id:\allowbreak SECURITY(\allowbreak security\_\allowbreak id)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 HOLDING 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{user\_\allowbreak id} & 使用者代號 & bigint & PK, FK: \texttt{ACCOUNT(\allowbreak user\_\allowbreak id)} & Not Null & \\
+\texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & PK, FK: \texttt{SECURITY(\allowbreak security\_\allowbreak id)} & Not Null & \\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+\texttt{user\_\allowbreak id:\allowbreak ACCOUNT(\allowbreak user\_\allowbreak id)} & CASCADE & CASCADE\\
+\texttt{security\_\allowbreak id:\allowbreak SECURITY(\allowbreak security\_\allowbreak id)} & CASCADE & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 WATCHLIST 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{order\_\allowbreak id} & 委託代號 & bigserial & PK & Not Null & \\
+% 【新增】 ORDERS.order_uid
+\texttt{order\_\allowbreak uid} & 對外委託代號 & uuid &  & Not Null, Unique & \\
+\texttt{user\_\allowbreak id} & 使用者代號 & bigint & FK: \texttt{ACCOUNT(\allowbreak user\_\allowbreak id)} & Not Null & \\
+\texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & FK: \texttt{SECURITY(\allowbreak security\_\allowbreak id)} & Not Null & \\
+\texttt{side} & 買賣別 & varchar(2) &  & Not Null & 買、賣\\
+\texttt{price} & 委託價 & numeric(10,2) &  & Not Null & $>0$\\
+\texttt{quantity} & 股數 & bigint &  & Not Null & $>0$\\
+\texttt{submit\_\allowbreak time} & 委託送出時間 & timestamp &  & Not Null & \\
+\texttt{belong\_\allowbreak date} & 歸屬交易日 & date & FK: \texttt{TRADING\_\allowbreak CALENDAR(\allowbreak calendar\_\allowbreak date)} & Not Null & \\
+\texttt{status} & 狀態 & varchar(10) &  & Not Null & 待成交、已成交、已取消、已失效\\
+% 【新增】 ORDERS.expiry_reason
+\texttt{expiry\_\allowbreak reason} & 失效原因 & text &  & NULL allowed & \\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+% 【異動】 原 CASCADE 改為 RESTRICT
+\texttt{user\_\allowbreak id:\allowbreak ACCOUNT(\allowbreak user\_\allowbreak id)} & RESTRICT & CASCADE\\
+\texttt{security\_\allowbreak id:\allowbreak SECURITY(\allowbreak security\_\allowbreak id)} & RESTRICT & CASCADE\\
+\texttt{belong\_\allowbreak date:\allowbreak TRADING\_\allowbreak CALENDAR(\allowbreak calendar\_\allowbreak date)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 ORDERS 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{trade\_\allowbreak id} & 成交代號 & bigserial & PK & Not Null & \\
+\texttt{order\_\allowbreak id} & 委託代號 & bigint & FK: \texttt{ORDERS(\allowbreak order\_\allowbreak id)} & Not Null, Unique & \\
+\texttt{realized\_\allowbreak profit} & 已實現損益 & numeric(16,4) &  & NULL allowed & \\
+\texttt{trade\_\allowbreak time} & 成交時間 & timestamp &  & Not Null & \\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+% 【異動】 原 CASCADE 改為 RESTRICT
+\texttt{order\_\allowbreak id:\allowbreak ORDERS(\allowbreak order\_\allowbreak id)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 TRADE 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & PK & Not Null & \\
+\texttt{security\_\allowbreak name} & 證券名稱 & varchar(50) &  & Not Null & \\
+\texttt{category\_\allowbreak id} & 證券類別代號 & smallint & FK: \texttt{SECURITY\_\allowbreak CATEGORY(\allowbreak category\_\allowbreak id)} & Not Null & \\
+\texttt{status} & 狀態 & varchar(10) &  & Not Null & 啟用、停用\\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+\texttt{category\_\allowbreak id:\allowbreak SECURITY\_\allowbreak CATEGORY(\allowbreak category\_\allowbreak id)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 SECURITY 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{category\_\allowbreak id} & 證券類別代號 & smallint & PK & Not Null & \\
+\texttt{category\_\allowbreak name} & 證券類別名稱 & varchar(10) &  & Not Null, Unique & 普通股、ETF、債券ETF\\
+\texttt{tax\_\allowbreak rate} & 證券交易稅率 & numeric(7,6) &  & Not Null & $0\sim1$\\
+\bottomrule\end{tabularx}
+\caption{資料表 SECURITY\_CATEGORY 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & PK, FK: \texttt{SECURITY(\allowbreak security\_\allowbreak id)} & Not Null & \\
+\texttt{trade\_\allowbreak date} & 日期 & date & PK, FK: \texttt{TRADING\_\allowbreak CALENDAR(\allowbreak calendar\_\allowbreak date)} & Not Null & \\
+% 【新增】 DAILY_PRICE.open_price
+\texttt{open\_\allowbreak price} & 當日開盤價 & numeric(10,2) &  & Not Null & $>0$\\
+\texttt{high\_\allowbreak price} & 當日最高價 & numeric(10,2) &  & Not Null & $>0$\\
+\texttt{low\_\allowbreak price} & 當日最低價 & numeric(10,2) &  & Not Null & $>0$\\
+\texttt{close\_\allowbreak price} & 收盤價 & numeric(10,2) &  & Not Null & $>0$\\
+\texttt{volume} & 當日成交股數 & bigint &  & Not Null & $>0$\\
+\bottomrule\end{tabularx}
+\par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
+\texttt{security\_\allowbreak id:\allowbreak SECURITY(\allowbreak security\_\allowbreak id)} & RESTRICT & CASCADE\\
+\texttt{trade\_\allowbreak date:\allowbreak TRADING\_\allowbreak CALENDAR(\allowbreak calendar\_\allowbreak date)} & RESTRICT & CASCADE\\
+\bottomrule\end{tabularx}
+\caption{資料表 DAILY\_PRICE 的欄位資訊}\end{table}
+\begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
+\texttt{calendar\_\allowbreak date} & 日期 & date & PK & Not Null & \\
+\texttt{is\_\allowbreak trading\_\allowbreak day} & 是否為交易日 & boolean &  & Not Null & \\
+\bottomrule\end{tabularx}
+\caption{資料表 TRADING\_CALENDAR 的欄位資訊}\end{table}
+
+\subsection{正規化分析}
+
+在 1NF 方面，我們的 schema 中每個屬性皆儲存單一且不可再分割的值，例如使用者的多筆持股、自選股及委託亦不以清單形式存放於 USERS 或 ACCOUNT，而是分別獨立為 HOLDING、WATCHLIST 與 ORDERS，滿足 1NF。
+
+在 2NF 方面，因 partial dependency 僅可能發生於複合 candidate key，因此只需檢查 HOLDING、WATCHLIST 與 DAILY\_PRICE，其餘關聯皆滿足 2NF。HOLDING 的 \id{quantity}、\id{frozen_quantity}、\id{average_cost} 與 \id{updated_at} 皆須由 \id{user_id} 與 \id{security_id} 共同決定；DAILY\_PRICE 的價格與成交量亦須由 \id{security_id} 與 \id{trade_date} 共同決定；WATCHLIST 則不存在 non-prime attribute。因此，我們的 schema 滿足 2NF。
+
+在 3NF 方面，我們在設計時特別避免兩種 transitive dependency：第一，TRADE 僅透過 \id{order_id} 參考 ORDERS，不重複儲存使用者、證券、成交價與成交股數；第二，將交易稅率獨立存放於 SECURITY\_CATEGORY，避免 SECURITY 中出現 \id{security_id} $\rightarrow$ \id{category_id} $\rightarrow$ \id{tax_rate} 的遞移相依。此外，USERS 的 \id{user_name} 與 \id{email}、TRADE 的 \id{order_id}，以及 SECURITY\_CATEGORY 的 \id{category_name} 皆設有 UNIQUE 且為 candidate key，因此由這些屬性決定其他屬性的 FD 不違反 3NF。
+
+然而，在交易日曆固定且委託歸屬日完全由送出時間決定的前提下，ORDERS 存在 \id{submit_time} $\rightarrow$ \id{belong_date}。由於 \id{submit_time} 並非 superkey，且 \id{belong_date} 為 non-prime attribute，因此 ORDERS 不滿足 3NF。我們仍保留 \id{belong_date}，以便每日結算直接依歸屬交易日篩選委託，避免重複推算。若交易日曆發生異動，我們也透過交易管理機制同步更新相關委託，以維護資料一致性。
+
+在 BCNF 方面，每個 nontrivial FD $X \rightarrow Y$ 的 determinant $X$ 皆須為 superkey。依表 11 所列的 FD，除 ORDERS 中刻意保留的 \id{submit_time} $\rightarrow$ \id{belong_date} 外，其餘 FD 的左方皆為 candidate key，因此除 ORDERS 外，其餘九個關聯皆滿足 BCNF。
+
+在 4NF 方面，每個 nontrivial multivalued dependency（MVD）$X \twoheadrightarrow Y$ 的 determinant $X$ 皆須為 superkey。MVD 通常源於同一關聯中存在多組彼此獨立的多值事實。本系統將使用者的持股、自選股與委託分別存放於 HOLDING、WATCHLIST 與 ORDERS，避免獨立多值事實混合儲存。WATCHLIST 雖存在 \id{user_id} $\twoheadrightarrow$ \id{security_id}，但兩者已構成該關聯的全部屬性，故屬於 trivial MVD。依據上述 FD 與 MVD 分析，除 ORDERS 外，其餘九個關聯皆滿足 4NF。
+
+
+\subsection{前端設計}
+
+前端以 Vue 3 建置網頁介面，依 User 與 Admin 角色提供交易及管理功能。
+
+\subsubsection{User 操作介面}
+
+\begin{enumerate}
+    \item \textbf{行情首頁：}
+    顯示市場成交量前十名的證券，並提供證券代號及名稱搜尋功能。
+
+    \item \textbf{個股行情與下單頁面：}
+    顯示個別證券的最新行情、歷史價格及委託價格限制。使用者可將證券加入自選股，或輸入買賣方向、委託價格及股數，送出限價委託。
+
+    \item \textbf{自選股頁面：}
+    集中顯示使用者所關注的證券及其最新行情，並提供移除自選股的功能。
+
+    \item \textbf{委託頁面：}
+    顯示使用者的委託紀錄，包括證券代號、買賣方向、委託價格、股數、歸屬交易日及委託狀態。使用者可取消尚未成交的委託，並查看失效委託的原因。
+
+    \item \textbf{庫存頁面：}
+    顯示目前持有的證券、持股數量、凍結股數、平均成本、最新價格、市值及投資損益。
+
+    \item \textbf{成交／資金頁面：}
+    提供歷史成交紀錄及資金帳戶資訊。使用者可查詢成交價格、成交股數、手續費、證券交易稅及已實現損益，並掌握目前的可用現金與凍結現金。
+\end{enumerate}
+
+\subsubsection{Admin 操作介面}
+
+Admin 可透過管理介面維護證券基本資料、證券類別及啟停狀態，設定交易日曆與休市日期，並執行使用者帳戶的凍結及解凍。此外，管理介面亦提供使用者持股、委託與成交紀錄、全站交易統計及每日結算紀錄等查詢功能。
+
+\reportfigure{system_screenshot.png}
+{IMinvestor 系統操作畫面-以全站交易統計為例}{fig:ui}
+
+\subsection{前後端整合}
+
+本系統採用 Client--Server 架構。前端以 Vue 3 建置，後端以 Python FastAPI 提供 REST API，並依資料用途連接 Neon PostgreSQL 與 MongoDB Atlas。瀏覽器只透過 API 與後端交換資料，資料庫連線與交易邏輯由後端管理。
+\reportfigure{system.jpeg}{IMinvestor 的 系統架構}{fig:er}
+
+\begin{itemize}
+  \item \textbf{前端：}Vue 3 頁面使用 Fetch API 傳送 HTTP 請求，並以 JSON 接收 API 回應。前端依使用者角色呈現行情、委託、庫存及管理員功能；每次操作由後端驗證身分與權限，確保資料存取符合帳戶角色。
+
+  \item \textbf{後端：}FastAPI routers 接收請求、套用登入與角色驗證，再呼叫 Service Layer。Pydantic schemas 驗證輸入欄位與資料型別；Service Layer 處理下單、委託取消、行情查詢、帳務計算及管理功能，讓各 API 共用一致的交易規則。
+
+  \item \textbf{PostgreSQL：}Neon PostgreSQL 儲存使用者、帳戶資金、證券、每日行情、交易日曆、自選股、委託、成交與庫存等核心資料。後端使用 psycopg 3 執行參數化 SQL，並以連線池管理資料庫連線，最小與最大連線數分別設定為 1 與 10。API 透過 FastAPI 依賴注入借用連線；下單等多步驟寫入以 \texttt{conn.transaction()} 執行，使委託、凍結資金或持股等變更一併提交，錯誤時則回復交易。
+
+  \item \textbf{MongoDB Atlas：}後端透過 PyMongo 儲存登入、股票搜尋及個股瀏覽等行為事件，供管理與後續分析使用。
+
+  \item \textbf{登入與授權：}後端以 bcrypt 雜湊儲存使用者密碼，登入驗證成功後簽發 JWT。前端將 token 與使用者資訊保存在各自分頁的 \texttt{sessionStorage}，並於後續請求的 \texttt{Authorization: Bearer} 標頭附上 token。分頁各自保存登入狀態，因此不同使用者可在不同分頁同時登入；後端依 JWT 驗證請求身分及操作權限。
+
+  \item \textbf{行情匯入與結算：}APScheduler 在 FastAPI 後端程序中執行背景工作，依交易日檢查行情匯入及結算進度。結算時，後端依每日行情判斷委託是否成交，並在 PostgreSQL 更新委託、成交、資金與持股。資料庫列鎖與交易日 advisory lock 協調同一帳戶的並行操作及多個後端的結算工作。
+\end{itemize}
+
+
+以限價下單為例，前端送出委託資料後，後端驗證身分與輸入，檢查餘額或持股，於同一交易中凍結資源並新增委託，再回傳結果供前端更新畫面。表\ref{tab:api} 列出主要 API。
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\linewidth}{@{}p{1.6cm}p{7.4cm}X@{}}
+\toprule
+方法 & 路徑 & 說明 \\
+\midrule
+POST & \id{/api/auth/register} & 使用者註冊 \\
+POST & \id{/api/auth/login} & 使用者登入 \\
+GET & \id{/api/market/status} & 市場交易狀態 \\
+GET & \id{/api/securities} & 證券搜尋 \\
+GET & \id{/api/securities/top-volume} & 成交量前十名 \\
+GET & \id{/api/securities/{security_id}/quote} & 個股最新行情 \\
+GET & \id{/api/securities/{security_id}/history} & 歷史行情 \\
+GET, POST & \id{/api/watchlist} & 查詢、新增自選股 \\
+DELETE & \id{/api/watchlist/{security_id}} & 移除自選股 \\
+GET, POST & \id{/api/orders} & 查詢、建立委託 \\
+POST & \id{/api/orders/{order_id}/cancel} & 取消委託 \\
+GET & \id{/api/trades} & 成交紀錄 \\
+GET & \id{/api/account} & 資金帳戶 \\
+GET & \id{/api/portfolio} & 庫存及損益 \\
+GET, POST & \id{/api/admin/securities} & 證券管理 \\
+PATCH & \id{/api/admin/securities/{security_id}} & 修改證券 \\
+GET, PUT & \id{/api/admin/calendar} & 交易日曆管理 \\
+PUT & \id{/api/admin/users/{user_id}/status} & 帳戶狀態管理 \\
+GET & \id{/api/admin/stats/securities} & 全站交易統計 \\
+GET & \id{/api/admin/settlement-runs} & 結算紀錄 \\
+\bottomrule
+\end{tabularx}
+\caption{本系統的主要 API}
+\label{tab:api}
+\end{table}
+
+\subsection{NoSQL 資料庫}
+
+本系統將使用者行為紀錄儲存於 MongoDB 的
+\id{behavior_events} collection，主要考量如下：
+
+\begin{itemize}
+    \item 行為紀錄隨使用者操作持續新增，
+    適合採用文件式資料模型儲存。
+
+    \item 登入、搜尋及個股瀏覽具有不同的欄位需求，
+    MongoDB 的彈性文件結構便於擴充事件種類及屬性。
+
+    \item 行為資料主要用於依事件類型、證券代號及
+    時間範圍進行聚合分析，適合獨立於交易資料管理。
+\end{itemize}
+
+系統於登入成功、輸入非空白搜尋關鍵字及請求個股報價時，
+分別記錄 \id{login}、\id{search} 及
+\id{view_security} 事件。
+
+每筆行為紀錄對應一份文件，包含使用者代號、
+事件類型、證券代號、搜尋關鍵字及事件時間。
+以下為三種事件的文件格式範例：
+
+\begin{lstlisting}[language={},caption={MongoDB 行為紀錄範例}]
+{
+    "user_id": 12,
+    "type": "login",
+    "security_id": null,
+    "query": null,
+    "ts": ISODate("2026-12-10T10:30:00Z")
+}
+{
+    "user_id": 12,
+    "type": "search",
+    "security_id": null,
+    "query": "2330",
+    "ts": ISODate("2026-12-10T10:31:00Z")
+}
+{
+    "user_id": 12,
+    "type": "view_security",
+    "security_id": "2330",
+    "query": null,
+    "ts": ISODate("2026-12-10T10:32:00Z")
+}
+\end{lstlisting}
+
+本系統建立兩個複合索引：
+
+\begin{lstlisting}[language={}]
+db.behavior_events.createIndex({type: 1, ts: -1})
+db.behavior_events.createIndex({security_id: 1, ts: -1})
+\end{lstlisting}
+
+第一個索引支援依事件類型及時間範圍查詢；
+第二個索引支援特定證券的行為紀錄查詢。
+事件時間使用台北本地時間（naive datetime），由 PyMongo 編碼為 BSON 日期。行為紀錄採 best-effort 寫入策略，連線或寫入異常由後端獨立處理，使交易功能持續運作。
+
+營運分析透過 MongoDB Aggregation Pipeline
+彙總搜尋及個股瀏覽事件，再與 PostgreSQL 的證券資料
+整合，計算各證券的關心次數。
+詳細分析方法見第 3.3 節。
+
+\section{系統實作}
+\subsection{資料庫建置方式及資料來源說明}
+證券清單來自 TWSE ISIN 公開資料，日行情來自 MI\_INDEX，休市資訊來自 TWSE 公布的證券市場開休市日期表。預設平日開市、週末休市。接著依公告調整未來日期：名稱含「開始交易日」或「最後交易日」的平日設為交易日，其餘公告日期設為休市。歷史交易日則由回填程式依證交所 MI\_INDEX 是否有當天行情判定。
+
+爬蟲位於 \id{backend/crawler/}，初始化以 SQL 建立資料表、trigger、索引及種子資料；\id{scripts/backfill.py} 支援自 2026-01-01 回補行情。每日行情保存真實 OHLC 及成交股數，委託參考價採前一筆收盤價。使用者、委託與持股為平台模擬資料。
+表\ref{tab:counts} 為 2026 年 12 月 10 日 13:43（台北時間）索引實驗文件所記錄的各表筆數，其中行情及委託兩張資料表均超過一萬筆。
+\begin{table}[H]\centering\small\begin{tabularx}{\linewidth}{@{}YrYr@{}}\toprule 表名&筆數&表名&筆數\\\midrule
+security\_category&3&security&1,345\\
+trading\_calendar&730&daily\_price&293,785\\
+orders&10,030&holding&4,272\\
+users&--&account&--\\
+watchlist&--&trade&--\\
+settlement\_run&--&&\\\bottomrule\end{tabularx}\caption{索引實驗資料規模（-- 表示未統計）}\label{tab:counts}\end{table}
+
+本次實驗的觀察期間共記錄 57 筆 MongoDB 證券搜尋與個股瀏覽事件。
+\subsection{重要功能及對應的 SQL 指令}
+以下節錄各功能使用的 SQL。查詢條件由 psycopg 綁定參數，讓輸入值與 SQL 指令分開處理。
+\subsubsection{證券搜尋}
+搜尋範圍為已啟用的證券。可輸入代號開頭或名稱的一部分，完整代號排在最前面。系統會將搜尋字串中的萬用字元當作一般文字處理。
+\begin{lstlisting}
+SELECT s.security_id, s.security_name, s.category_id, c.category_name, s.status
+FROM security s JOIN security_category c USING (category_id)
+WHERE s.status = %(active)s
+  AND (s.security_id LIKE %(like)s || '%%'
+       OR s.security_name ILIKE '%%' || %(like)s || '%%')
+-- Put an exact ticker match first.
+ORDER BY (s.security_id = %(kw)s) DESC, s.security_id
+LIMIT %(limit)s
+\end{lstlisting}
+\subsubsection{自選股新增}
+系統先確認證券已啟用，再加入自選股。資料庫以使用者與證券的組合識別一筆自選股，重複加入時沿用原紀錄。
+\begin{lstlisting}
+WITH active AS (
+    SELECT security_id FROM security WHERE security_id = %s AND status = %s
+), added AS (
+    INSERT INTO watchlist (user_id, security_id)
+    -- Keep one watchlist entry per user and security.
+    SELECT %s, security_id FROM active ON CONFLICT DO NOTHING
+)
+SELECT EXISTS (SELECT 1 FROM active) AS found;
+\end{lstlisting}
+\subsubsection{限價下單}
+下單時先鎖定交易日曆與帳戶，讓交易日設定與可用餘額的檢查有一致的依據。買單凍結現金，賣單則鎖定持股後凍結可賣股數。凍結與建立委託在同一筆交易提交。以下為買單範例。
+\begin{lstlisting}
+SELECT is_trading_day FROM trading_calendar WHERE calendar_date = %s FOR SHARE;
+-- Lock the account before checking and reserving cash.
+SELECT available_cash, status FROM account WHERE user_id = %s FOR UPDATE;
+
+UPDATE account SET available_cash = available_cash - %s,
+   frozen_cash = frozen_cash + %s WHERE user_id = %s;
+
+INSERT INTO orders (user_id, security_id, side, price, quantity,
+                    submit_time, belong_date, status)
+VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+RETURNING order_uid, security_id, side, price, quantity, submit_time, belong_date, status, expiry_reason;
+\end{lstlisting}
+\subsubsection{取消委託}
+系統用委託 UUID 與使用者身分找到委託，鎖定後確認仍待成交。取消買單會退回可用現金，取消賣單會釋放股數，再更新委託狀態。以下為賣單範例。
+\begin{lstlisting}
+SELECT o.order_uid, o.security_id, s.security_name, o.side, o.price,
+       o.quantity, o.submit_time, o.belong_date, o.status, o.expiry_reason
+FROM orders o JOIN security s USING (security_id)
+WHERE o.order_uid = %s AND o.user_id = %s FOR UPDATE OF o;
+
+UPDATE holding SET frozen_quantity = frozen_quantity - %s, updated_at = %s
+WHERE user_id = %s AND security_id = %s;
+
+UPDATE orders SET status = %s WHERE order_uid = %s;
+\end{lstlisting}
+\subsubsection{庫存與損益}
+系統按交易日期找出每檔證券最近兩筆收盤價，最新收盤價用來估算持股市值，並與平均成本等資料一起計算未實現損益。
+最新收盤價與前一筆收盤價的差額用來計算今日損益。若某檔證券缺少行情，查詢仍保留該筆持股，對應的價格欄位留空。
+\begin{lstlisting}
+SELECT h.security_id, s.security_name, h.quantity, h.frozen_quantity, h.average_cost,
+       c.tax_rate, p.close_price AS current_price, p.prev_close
+FROM holding h
+JOIN security s USING (security_id)
+JOIN security_category c USING (category_id)
+-- Keep holdings visible even when a price is unavailable.
+LEFT JOIN LATERAL (
+    SELECT d.close_price, LEAD(d.close_price) OVER (ORDER BY d.trade_date DESC) AS prev_close
+    FROM (
+        SELECT trade_date, close_price FROM daily_price
+        WHERE security_id = h.security_id ORDER BY trade_date DESC LIMIT 2
+    ) d
+    ORDER BY d.trade_date DESC LIMIT 1
+) p ON true
+WHERE h.user_id = %s AND h.quantity > 0
+ORDER BY h.security_id;
+\end{lstlisting}
+\subsubsection{Admin 凍結帳戶}
+凍結帳戶和下單使用同一個帳戶列鎖，讓兩項操作依序執行。凍結仍後保留之前的所有紀錄。
+\begin{lstlisting}
+SELECT user_id FROM account WHERE user_id = %s FOR UPDATE;
+UPDATE account SET status = %s WHERE user_id = %s
+RETURNING user_id, available_cash, frozen_cash, status;
+\end{lstlisting}
+\subsubsection{Admin 全站交易統計}
+管理員可依委託歸屬日查看各證券的委託筆數、成交筆數及成交股數。成交率以已成交筆數除以已成交與已失效筆數之和，分母為零時回傳空值。
+\begin{lstlisting}
+SELECT o.security_id, s.security_name, COUNT(*) AS order_count,
+       COUNT(*) FILTER (WHERE o.status = %(filled)s) AS filled_count,
+       ROUND(COUNT(*) FILTER (WHERE o.status = %(filled)s)::numeric
+             / NULLIF(COUNT(*) FILTER (WHERE o.status IN (%(filled)s, %(expired)s)), 0), 4)
+         AS fill_rate,
+       COALESCE(SUM(o.quantity) FILTER (WHERE o.status = %(filled)s), 0) AS filled_shares
+FROM orders o JOIN security s USING (security_id)
+WHERE o.belong_date BETWEEN %(start)s AND %(end)s
+GROUP BY o.security_id, s.security_name
+ORDER BY order_count DESC, o.security_id LIMIT %(limit)s;
+\end{lstlisting}
+\subsubsection{盤後結算（系統級）}
+排程找出已到結算時間且仍有待成交委託的歸屬日，從最早的日期開始補跑。每個歸屬日內，系統依委託送出時間由早到晚處理，時間相同時以委託 UUID 排序。系統逐筆鎖定委託並重新確認狀態，再依帳戶、證券狀態及該歸屬日的行情判斷是否成交。成交時一併更新資金、庫存、成交紀錄與委託狀態。某日處理失敗時，排程仍會嘗試其他到期日期，並在後續排程重試該日。
+\begin{lstlisting}
+-- Process overdue trading dates from oldest to newest.
+SELECT DISTINCT belong_date FROM orders
+WHERE belong_date <= %s AND status = %s
+ORDER BY belong_date;
+
+-- Process orders within each trading date by submission time.
+SELECT order_uid FROM orders WHERE belong_date = %s AND status = %s
+ORDER BY submit_time, order_uid;
+
+-- Recheck the order after acquiring its row lock.
+SELECT order_uid, user_id, security_id, side, price, quantity, status
+FROM orders WHERE order_uid = %s FOR UPDATE;
+SELECT status FROM account WHERE user_id = %s FOR UPDATE;
+SELECT high_price, low_price FROM daily_price WHERE security_id = %s AND trade_date = %s;
+
+INSERT INTO holding (user_id, security_id, updated_at) VALUES (%s, %s, %s)
+ON CONFLICT (user_id, security_id) DO NOTHING;
+SELECT quantity, average_cost FROM holding
+WHERE user_id = %s AND security_id = %s FOR UPDATE;
+INSERT INTO trade (order_uid, realized_profit, trade_time) VALUES (%s, %s, %s);
+UPDATE orders SET status = %s WHERE order_uid = %s;
+
+\end{lstlisting}
+\subsection{資料分析功能}
+以下為專案提供的唯讀分析查詢，用於觀察交易、持股與證券關注情形。
+\subsubsection{委託量與成交率}
+統計歸屬於最近 30 日的委託，系統按證券加總各狀態的委託筆數，列出委託量最高的 50 檔。成交率只採計已成交與已失效的委託，算法為「已成交筆數除以兩者的總筆數」。
+若兩種狀態的筆數合計為零，成交率留空。這份統計可找出委託量高、成交率低的標的，供後續檢視委託價格提示與成交條件。
+\begin{lstlisting}
+WITH params AS (
+    SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date + 1 AS end_date
+)
+SELECT o.security_id,
+       s.security_name,
+       COUNT(*) AS order_count,
+       COUNT(*) FILTER (WHERE o.status = '已成交') AS filled_count,
+       ROUND(
+           COUNT(*) FILTER (WHERE o.status = '已成交')::numeric
+           / NULLIF(COUNT(*) FILTER (WHERE o.status IN ('已成交', '已失效')), 0),
+           4
+       ) AS fill_rate,
+       COALESCE(SUM(o.quantity) FILTER (WHERE o.status = '已成交'), 0) AS filled_shares
+FROM orders o
+JOIN security s USING (security_id)
+CROSS JOIN params p
+WHERE o.belong_date >= p.end_date - 30 AND o.belong_date < p.end_date
+GROUP BY o.security_id, s.security_name
+ORDER BY order_count DESC, fill_rate ASC NULLS LAST, o.security_id
+LIMIT 50;
+\end{lstlisting}
+\subsubsection{日均成交量成長}
+以最新行情日期為終點，比較相鄰兩個七日區間內有行情交易日的平均市場成交股數，取成長率前十名供首頁行情選股參考。
+\begin{lstlisting}
+WITH params AS (
+    SELECT MAX(trade_date) + 1 AS end_date FROM daily_price
+), weekly_volume AS (
+    SELECT d.security_id,
+           AVG(d.volume) FILTER (WHERE d.trade_date < p.end_date - 7) AS prev_avg,
+           AVG(d.volume) FILTER (WHERE d.trade_date >= p.end_date - 7) AS recent_avg
+    FROM daily_price d
+    CROSS JOIN params p
+    WHERE d.trade_date >= p.end_date - 14 AND d.trade_date < p.end_date
+    GROUP BY d.security_id
+)
+SELECT security_id,
+       ROUND(prev_avg, 2) AS prev_avg_volume,
+       ROUND(recent_avg, 2) AS recent_avg_volume,
+       ROUND(100 * (recent_avg - prev_avg) / prev_avg, 2) AS growth_pct
+FROM weekly_volume
+WHERE recent_avg > prev_avg
+ORDER BY growth_pct DESC, security_id
+LIMIT 10;
+\end{lstlisting}
+\subsubsection{各類別持股市值}
+先按證券彙總持股，再以個別最新收盤價估值，透過 window function 計算各類別市值占比，並列出缺報價檔數，以協助管理者理解資產類別分布程度。
+\begin{lstlisting}
+WITH positions AS (
+    SELECT security_id, SUM(quantity) AS shares
+    FROM holding
+    WHERE quantity > 0
+    GROUP BY security_id
+), category_values AS (
+    SELECT c.category_name,
+           SUM(h.shares * p.close_price) AS market_value,
+           COUNT(*) FILTER (WHERE p.close_price IS NULL) AS unpriced_securities
+    FROM positions h
+    JOIN security s USING (security_id)
+    JOIN security_category c USING (category_id)
+    LEFT JOIN LATERAL (
+        SELECT close_price
+        FROM daily_price
+        WHERE security_id = h.security_id
+          AND trade_date <= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date
+        ORDER BY trade_date DESC
+        LIMIT 1
+    ) p ON TRUE
+    GROUP BY c.category_name
+)
+SELECT category_name, market_value, unpriced_securities,
+       ROUND(market_value / NULLIF(SUM(market_value) OVER (), 0), 4) AS value_share
+FROM category_values
+ORDER BY market_value DESC NULLS LAST, category_name;
+\end{lstlisting}
+\subsubsection{委託送出時段}
+依 submit\_time 分類，統計最近 30 日各時段的委託量、下單人數及委託占比，供系統維護時段安排。下單人數於各時段分別去重計算。
+\begin{lstlisting}
+WITH params AS (
+    SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei')::date + 1 AS end_date
+), classified AS (
+    SELECT o.user_id, CASE
+        WHEN NOT COALESCE(c.is_trading_day, EXTRACT(ISODOW FROM o.submit_time) < 6)
+            THEN '休市日'
+        WHEN o.submit_time::time < TIME '09:00' THEN '盤前'
+        WHEN o.submit_time::time < TIME '13:30' THEN '盤中'
+        WHEN o.submit_time::time < TIME '15:00' THEN '收盤至結算'
+        ELSE '15:00 後'
+    END AS phase
+    FROM orders o
+    LEFT JOIN trading_calendar c ON c.calendar_date = o.submit_time::date
+    CROSS JOIN params p
+    WHERE o.submit_time >= p.end_date - 30 AND o.submit_time < p.end_date
+)
+SELECT phase,
+       COUNT(*) AS order_count,
+       COUNT(DISTINCT user_id) AS ordering_users,
+       ROUND(COUNT(*) / SUM(COUNT(*)) OVER (), 4) AS order_share
+FROM classified
+GROUP BY phase
+ORDER BY order_count DESC, phase;
+\end{lstlisting}
+\subsubsection{證券關心次數（跨資料庫）}
+先在 MongoDB 統計最近七天的搜尋與瀏覽，再把彙總結果轉成 JSONB，交給 PostgreSQL 對照證券資料。搜尋先比對完整代號，再比對完整名稱，最後比對代號開頭或名稱片段。只計入最佳層級能唯一對應一檔證券的搜尋。瀏覽按證券代號對應，兩類事件加總為關心次數。
+\begin{lstlisting}[language=Python]
+# Group search and view events before sending counts to PostgreSQL.
+pipeline = [
+    {"$match": {
+        "ts": {"$gte": since, "$lt": until},
+        "$or": [
+            {"type": "search", "query": {"$type": "string"}},
+            {"type": "view_security", "security_id": {"$type": "string"}},
+        ],
+    }},
+    {"$group": {
+        "_id": {
+            "event_type": "$type",
+            "keyword": {"$cond": [{"$eq": ["$type", "search"]}, "$query", "$security_id"]},
+        },
+        "event_count": {"$sum": 1},
+    }},
+    {"$project": {
+        "_id": 0,
+        "event_type": "$_id.event_type",
+        "keyword": "$_id.keyword",
+        "event_count": 1,
+    }},
+]
+\end{lstlisting}
+\begin{lstlisting}
+WITH events AS (
+    SELECT event_type,
+           LOWER(BTRIM(keyword)) AS keyword,
+           SUM(event_count) AS event_count
+    FROM jsonb_to_recordset(%s)
+        AS e(event_type text, keyword text, event_count bigint)
+    WHERE BTRIM(keyword) <> ''
+    GROUP BY event_type, LOWER(BTRIM(keyword))
+), search_candidates AS (
+    SELECT e.keyword, e.event_count, s.security_id, CASE
+        WHEN LOWER(s.security_id) = e.keyword THEN 1
+        WHEN LOWER(s.security_name) = e.keyword THEN 2
+        ELSE 3
+    END AS priority
+    FROM events e
+    JOIN security s
+      ON STARTS_WITH(LOWER(s.security_id), e.keyword)
+      OR STRPOS(LOWER(s.security_name), e.keyword) > 0
+    WHERE e.event_type = 'search'
+), ranked_matches AS (
+    SELECT *,
+           RANK() OVER (PARTITION BY keyword ORDER BY priority) AS match_rank,
+           COUNT(*) OVER (PARTITION BY keyword, priority) AS matches_at_priority
+    FROM search_candidates
+), attributed_events AS (
+    SELECT security_id, 'search' AS event_type, event_count
+    FROM ranked_matches
+    -- Attribute a search only to a unique best match.
+    WHERE match_rank = 1 AND matches_at_priority = 1
+
+    UNION ALL
+
+    SELECT s.security_id, e.event_type, e.event_count
+    FROM events e
+    JOIN security s ON LOWER(s.security_id) = e.keyword
+    WHERE e.event_type = 'view_security'
+)
+SELECT s.security_id, s.security_name,
+       COALESCE(SUM(e.event_count) FILTER (WHERE e.event_type = 'search'), 0) AS search_count,
+       COALESCE(SUM(e.event_count) FILTER (WHERE e.event_type = 'view_security'), 0) AS view_count,
+       SUM(e.event_count) AS interest_count
+FROM attributed_events e
+JOIN security s USING (security_id)
+GROUP BY s.security_id, s.security_name
+ORDER BY interest_count DESC, s.security_id
+LIMIT %s;
+\end{lstlisting}
+
+\subsection{SQL 指令效能優化與索引建立分析}
+行情查詢透過複合主鍵 (security\_id, trade\_date) 反向掃描取得最近兩筆行情，再計算價差；市值分析先按證券聚合持股，再查詢最新收盤價，減少重複查詢。次要索引如下，主鍵及 UNIQUE 約束另由 PostgreSQL 自動建立索引。
+\begin{lstlisting}
+CREATE INDEX IF NOT EXISTS idx_orders_pending_belong
+    ON orders (belong_date) WHERE status = '待成交';
+
+CREATE INDEX IF NOT EXISTS idx_orders_user_submit
+    ON orders (user_id, submit_time DESC);
+
+CREATE INDEX IF NOT EXISTS idx_orders_security
+    ON orders (security_id, belong_date);
+
+CREATE INDEX IF NOT EXISTS idx_daily_price_date
+    ON daily_price (trade_date);
+
+CREATE INDEX IF NOT EXISTS idx_calendar_trading
+    ON trading_calendar (calendar_date) WHERE is_trading_day;
+
+CREATE INDEX IF NOT EXISTS idx_security_name_trgm
+    ON security USING gin (security_name gin_trgm_ops);
+\end{lstlisting}
+
+待成交委託的部分索引支援結算篩選；(user\_id, submit\_time) 支援個人委託排序；(security\_id, belong\_date) 支援個股期間統計。trade\_date 單欄索引支援全市場日期查詢，日曆部分索引支援交易日搜尋，GIN trigram 索引支援證券名稱片段查詢。
+\subsubsection{實驗方法與結果}
+2026 年 12 月 10 日使用 PostgreSQL 18.6 於獨立臨時資料庫進行索引實驗，複製取樣所需欄位、補齊帳戶外鍵，並保留主鍵與唯一約束索引。暖機後執行五次 EXPLAIN (ANALYZE, BUFFERS)，取執行時間及共用 buffer page 中位數。六項操作查詢分別切換目標索引，五項分析查詢比較全部六個次要索引建立前後的效能。A5 的測量範圍為 PostgreSQL 事件歸屬查詢。
+\begin{table}[H]\centering\small\begin{tabularx}{\linewidth}{Xrrrr}\toprule 查詢&前(ms)&後(ms)&倍數&buffer page前 $\to$ 後\\\midrule
+某日待成交委託&0.493&0.007&70.43&116  $\to$  2\\
+個人最近 50 筆委託&0.540&0.216&2.50&126  $\to$  15\\
+單檔近 30 日委託量&0.476&0.007&68.00&116  $\to$  3\\
+最近日全市場行情&8.202&0.175&46.87&2768  $\to$  17\\
+下一交易日&0.007&0.007&1.00&3  $\to$  3\\
+代號／名稱搜尋&0.284&0.279&1.02&11  $\to$  11\\
+A1 委託成交率&6.064&1.095&5.54&126  $\to$  61\\
+A2 日均成交量成長&41.047&4.101&10.01&5536  $\to$  148\\
+A3 類別市值&12.816&12.853&1.00&4991  $\to$  4991\\
+A4 下單時段&5.790&0.952&6.08&120  $\to$  45\\
+A5 關心次數&3.211&3.146&1.02&100  $\to$  100\\
+\bottomrule\end{tabularx}\caption{次要索引建立前後的實測結果}\end{table}
+全市場行情查詢由 Seq Scan 改為 Index Scan，執行時間由 8.202 ms 降至 0.175 ms，buffer page 由 2,768 降至 17。A2 使用日期索引後由 41.047 ms 降至 4.101 ms。待成交委託與單檔委託分別加速 70.43 倍及 68 倍，各節省約 0.5 ms。個人委託採 Bitmap Index Scan 搭配 Bitmap Heap Scan。下一交易日與 A3 前後皆使用主鍵索引；證券名稱搜尋與 A5 仍掃描證券表，效能變化較小。索引效益取決於資料規模、選擇性及查詢計畫，建立索引時亦須考量寫入維護成本。
+\subsection{交易管理}
+註冊、下單、取消、單筆結算、日曆異動及帳戶凍結皆設有交易邊界。以買進為例，資金凍結與委託新增於同一交易提交；成交時，庫存更新、成交紀錄新增及委託狀態更新亦具原子性。psycopg 的 transaction context manager 於正常結束時提交，例外時回復。結算以單筆委託為交易單位，失敗時先 rollback，再以新交易處理仍待成交的委託，使其失效並釋放資源。排程定期檢查剩餘待成交委託並重試。
+\begin{lstlisting}[language=Python]
+for row in rows:
+    order_uid = row["order_uid"]
+    try:
+        # Commit each settlement independently.
+        with conn.transaction():
+            result = _settle_one(conn, order_uid, d)
+    except Exception:
+        log.exception("Settlement failed for order %s", order_uid)
+        try:
+            # After rollback, release resources in a new transaction.
+            with conn.transaction():
+                result = _expire_if_pending(conn, order_uid)
+        except Exception:
+            log.exception("Could not expire order %s", order_uid)
+            result = "skipped"
+\end{lstlisting}
+
+凍結現金對應待成交買單的金額及手續費，凍結股數對應待成交賣單的股數。下單、成交與取消共用 Decimal 費用計算，並透過資料庫約束及交易維持帳務一致。排程以交易日期取得 advisory lock，讓同一日期由一個工作者處理。委託狀態檢查與成交表的唯一約束限制每筆委託最多對應一筆成交。
+\subsection{併行控制}
+後端採 PostgreSQL READ COMMITTED 隔離等級及資料列鎖。主要鎖定順序為 TRADING\_CALENDAR（下單共享鎖）$\to$ ORDERS $\to$ ACCOUNT $\to$ HOLDING，各操作依需求取得對應鎖。下單先鎖日曆及帳戶，取消與結算先鎖既有委託，再處理帳戶及持股。固定鎖定順序降低循環等待風險，資料列鎖支援不同帳戶平行操作。
+\begin{table}[H]\centering\small\begin{tabularx}{\linewidth}{lXX}\toprule 競爭情境&保護的資料或流程&實作處理\\\midrule
+同帳戶買單&可用現金&鎖帳戶後重新檢查餘額\\
+同檔賣單&可賣股數&鎖帳戶及持股，檢查可賣量\\
+取消與結算&委託狀態及凍結資源&先鎖同一委託，後取得者重新檢查狀態\\
+凍結與下單&帳戶狀態&共用帳戶列鎖，依取得順序決定\\
+休市與下單&委託歸屬日&日曆共享／排他鎖，既有委託順延\\
+兩個結算工作者&同日結算批次&日期 advisory lock、委託列鎖與 UNIQUE\\\bottomrule\end{tabularx}\caption{競爭情境與對應控制機制}\end{table}
+例如帳戶持有 1,000 股，兩個頁面同時各賣 600 股。先取得鎖的委託凍結 600 股，下一筆取得鎖後讀到剩餘可賣 400 股，系統回覆可用持股不足。取消與結算競爭時，後取得鎖的操作會重讀委託狀態。庫存查詢讀取現金與持股期間持有帳戶共享鎖，讓畫面使用同一組帳務資料。
+\subsection{系統測試與模擬範圍}
+專案包含 pytest 測試，涵蓋註冊、行情、費用、委託、庫存、管理、爬蟲、排程與併行。\id{tests/test_concurrency.py} 使用 Barrier 啟動多個持有獨立資料庫連線的執行緒，檢驗30 次取消與結算競爭、凍結與下單、休市與下單，以及相鄰休市設定的競爭。各測試驗證委託最終狀態唯一及帳務一致性。
+\section{分工資訊}
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\linewidth}{@{}p{1.8cm}X@{}}
+\toprule
+組員 & 負責事項 \\
+\midrule
+侯采岑 & 題目發想、撰寫主題、雲端資料庫建置、模組 A（行情與爬蟲）、寫報告 \\
+呂卿華 & 資料庫設計、模組 B（交易核心）、模組 C（帳務與管理）、模組 D（前端、NoSQL 與分析） \\
+吳謙昀 & 資料庫設計、系統整合測試、功能驗證、交易一致性與併行控制測試、改報告、DEMO。 \\
+黃柏琁 & 資料合成、做簡報、寫報告、拍片與剪片 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{專案心得}
+\paragraph{侯采岑} 上課時我覺得資料庫就是設計資料表和寫 SQL，但實際開發後，才發現資料的取得、儲存、更新及系統之間的串接都需要仔細考量。這次負責行情爬蟲與雲端資料庫建置，也讓我更了解如何將外部資料整合到系統中。我覺得這次專案最大的收穫，是開始能從整個系統的角度思考資料庫設計，而不只是單純完成個別功能。
+\paragraph{呂卿華} 
+這次做專案，我發現 AI 能協助整理想法、產生設計草稿和實作功能，讓進度快了許多。但最困難的，是想清楚自己要什麼：怎樣的設計才美觀、操作是否符合使用者習慣。AI 產出的成果看似完整，實際使用時仍可能遇到流程不順或功能不符預期的問題，需要親自測試、反覆修改。我學到除了善用 AI，也要清楚表達需求、判斷成果品質。AI 能加速實作，但作品是否好用，仍取決於自己的觀察與選擇。
+\paragraph{黃柏琁} \mbox{} % 請本人填寫
+\paragraph{吳謙昀} 我覺得這個專案跟以往做過的專案很不一樣，做完這個專案感覺對於一個較完整的系統架構有進一步的認識，也一邊摸索一邊學習如何和AI還有組員分工協作，開始懷疑自己存在的必要性。
+\end{document}
