@@ -62,6 +62,14 @@ PHASE_LABELS: Dict[str, str] = {
 # ---------------------------------------------------------------------------
 # Calendar queries
 # ---------------------------------------------------------------------------
+def lock_calendar_assignment(conn: psycopg.Connection, *, editing: bool = False) -> None:
+    """Serialize calendar changes with the date calculation and insertion of orders."""
+    if editing:
+        conn.execute("SELECT pg_advisory_xact_lock(2, 0)")
+    else:
+        conn.execute("SELECT pg_advisory_xact_lock_shared(2, 0)")
+
+
 def is_trading_day(conn: psycopg.Connection, d: date) -> bool:
     """Return whether ``d`` is a trading day.
 

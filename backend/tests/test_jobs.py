@@ -7,10 +7,12 @@ from unittest.mock import Mock
 import pytest
 
 from app import clock, jobs, market
-from app.constants import ORDER_EXPIRED
+from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SIDE_SELL
 from app.db import connect_direct
 from app.services.settlement import SettleResult
+from app.services import admin_service, order_service
 from crawler import prices
+from test_orders import add_bar, hold, place
 
 FRI = date(2099, 11, 27)
 MON = date(2099, 11, 30)
@@ -115,6 +117,36 @@ def test_catch_up_continues_to_next_date_after_failure(db, monkeypatch):
     with pytest.raises(RuntimeError, match="2099-11-30"):
         jobs.catch_up()
     assert [call.args[0] for call in run.call_args_list] == [MON, TUE]
+
+
+@pytest.mark.parametrize("already_closed", [False, True])
+def test_overdue_sell_orders_on_closed_day_settle_on_next_trading_day(
+    tdb, make_conn, monkeypatch, already_closed
+):
+    sunday, monday, tuesday = (date(2031, 1, day) for day in (5, 6, 7))
+    monkeypatch.setattr(jobs, "connection", make_conn)
+    tdb.execute("UPDATE trading_calendar SET is_trading_day = true WHERE calendar_date = %s", (sunday,))
+    add_bar(tdb)
+    add_bar(tdb, day=monday)
+    hold(tdb, 20)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 4, 22))
+    sells = [place(tdb, SIDE_SELL), place(tdb, SIDE_SELL)]
+    assert all(order["belong_date"] == sunday for order in sells)
+    admin_service.upsert_calendar_day(tdb, tuesday, True)
+
+    monkeypatch.setattr(clock, "now", lambda: at(tuesday, 9))
+    future_order = place(tdb)
+    if already_closed:
+        tdb.execute("UPDATE trading_calendar SET is_trading_day = false WHERE calendar_date = %s", (sunday,))
+    else:
+        admin_service.upsert_calendar_day(tdb, sunday, False)
+
+    jobs.catch_up()
+    orders = {row["order_uid"]: row for row in order_service.list_orders(tdb, 1)}
+    for sell in sells:
+        assert orders[sell["order_uid"]]["belong_date"] == monday
+        assert orders[sell["order_uid"]]["status"] == ORDER_FILLED
+    assert orders[future_order["order_uid"]]["status"] == ORDER_PENDING
 
 
 def test_concurrent_worker_cannot_lock_same_day(db, monkeypatch):

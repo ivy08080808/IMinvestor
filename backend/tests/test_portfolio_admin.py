@@ -134,6 +134,30 @@ def test_admin_security_creation_edits_and_search(tdb):
     rejected("NOT_FOUND", admin_service.update_security, tdb, "missing", {"category_id": 2})
 
 
+def test_reopening_calendar_day_restores_only_eligible_pending_orders(tdb, monkeypatch):
+    next_day = date(2031, 1, 7)
+    admin_service.upsert_calendar_day(tdb, next_day, True)
+    add_bar(tdb)
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 5, 10))
+    postponed = place(tdb)
+    admin_service.upsert_calendar_day(tdb, MON, False)
+    submitted_during_closure = place(tdb)
+    assert submitted_during_closure["belong_date"] == next_day
+    cancelled = order_service.cancel_order(tdb, 1, place(tdb)["order_uid"])
+    # A pending order at the reopened day's cutoff belongs to the next day.
+    later = place(tdb)
+    tdb.execute("UPDATE orders SET submit_time = %s WHERE order_uid = %s",
+                (datetime(2031, 1, 6, 15), later["order_uid"]))
+
+    admin_service.upsert_calendar_day(tdb, MON, True)
+
+    orders = {row["order_uid"]: row for row in order_service.list_orders(tdb, 1)}
+    assert orders[postponed["order_uid"]]["belong_date"] == MON
+    assert orders[submitted_during_closure["order_uid"]]["belong_date"] == MON
+    assert orders[cancelled["order_uid"]]["belong_date"] == next_day
+    assert orders[later["order_uid"]]["belong_date"] == next_day
+
+
 def test_admin_calendar_moves_pending_orders_to_next_trading_day(tdb, monkeypatch):
     rejected("PAST_DATE", admin_service.upsert_calendar_day, tdb, FRI, False)
     next_day = date(2031, 1, 9)

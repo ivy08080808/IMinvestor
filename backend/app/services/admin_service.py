@@ -6,7 +6,7 @@ Users are never deleted: freezing the ACCOUNT is the only way to disable one
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 import psycopg
@@ -14,8 +14,8 @@ import psycopg
 from psycopg import sql
 from psycopg.errors import ForeignKeyViolation, NumericValueOutOfRange, UniqueViolation
 
-from app import clock, market
-from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SETTLEMENT_OVERDUE_TIME
+from app import clock, jobs, market
+from app.constants import ORDER_EXPIRED, ORDER_FILLED, ORDER_PENDING, SETTLEMENT_OVERDUE_TIME, SETTLEMENT_TIME
 from app.errors import AppError
 from app.services.quote_service import _escape_like
 
@@ -94,10 +94,28 @@ def list_calendar(conn: psycopg.Connection, date_from: date, date_to: date) -> L
 
 
 def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_trading_day: bool) -> Dict[str, Any]:
-    """Set a future calendar day and move any pending orders if it closes."""
-    if calendar_date <= clock.today():
-        raise AppError("PAST_DATE", "只能修改今天之後的交易日曆。", 400)
+    """Change a calendar day and reassign affected pending orders atomically."""
     with conn.transaction():
+        market.lock_calendar_assignment(conn, editing=True)
+        today = clock.today()
+        has_pending = conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM orders WHERE belong_date = %s AND status = %s) AS pending",
+            (calendar_date, ORDER_PENDING),
+        ).fetchone()["pending"]
+        if calendar_date <= today:
+            # Repair a past date marked open only when orders are stranded and
+            # no prices have been imported. Keep completed trading days intact.
+            if calendar_date == today or is_trading_day or not has_pending:
+                raise AppError("PAST_DATE", "歷史日期僅能將有待成交委託且未匯入行情的日期改為休市。", 400)
+            claimed = conn.execute(
+                "SELECT pg_try_advisory_xact_lock(%s, %s) AS locked",
+                (jobs.SETTLEMENT_LOCK_NAMESPACE, calendar_date.toordinal()),
+            ).fetchone()["locked"]
+            if not claimed:
+                raise AppError("SETTLING", "此日期正在結算，請稍後再試。", 409)
+            if market.has_daily_prices(conn, calendar_date):
+                raise AppError("PAST_DATE", "已匯入行情的歷史日期不可修改。", 400)
+
         # Insert missing days before locking so concurrent creators use the
         # same row lock as edits, even when the date was initially absent.
         inserted = conn.execute(
@@ -105,22 +123,36 @@ def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_tradin
                ON CONFLICT (calendar_date) DO NOTHING RETURNING calendar_date, is_trading_day""",
             (calendar_date, is_trading_day),
         ).fetchone()
-        if inserted is not None:
-            return inserted
-        conn.execute(
-            "SELECT calendar_date FROM trading_calendar WHERE calendar_date = %s FOR UPDATE",
+        existing = inserted or conn.execute(
+            """SELECT calendar_date, is_trading_day FROM trading_calendar
+               WHERE calendar_date = %s FOR UPDATE""",
             (calendar_date,),
-        )
-        if not is_trading_day and conn.execute(
-            "SELECT 1 FROM orders WHERE belong_date = %s AND status = %s LIMIT 1",
-            (calendar_date, ORDER_PENDING),
-        ).fetchone():
+        ).fetchone()
+        if not is_trading_day and has_pending:
             # Lock calendar rows in date order before touching pending orders.
             next_day = market.next_trading_day(conn, calendar_date, lock=True)
             conn.execute(
                 """UPDATE orders SET belong_date = %s
                    WHERE belong_date = %s AND status = %s""",
                 (next_day, calendar_date, ORDER_PENDING),
+            )
+        elif is_trading_day and (inserted is not None or not existing["is_trading_day"]):
+            # Only orders submitted between the previous trading cutoff and the
+            # reopened day's cutoff now belong to this day.
+            conn.execute(
+                """UPDATE orders SET belong_date = %(day)s
+                   WHERE status = %(pending)s
+                     AND belong_date = (
+                         SELECT MIN(calendar_date) FROM trading_calendar
+                         WHERE calendar_date > %(day)s AND is_trading_day
+                     )
+                     AND submit_time < %(cutoff)s
+                     AND submit_time >= COALESCE((
+                         SELECT MAX(calendar_date) + %(cutoff_time)s::time
+                         FROM trading_calendar WHERE calendar_date < %(day)s AND is_trading_day
+                     ), '-infinity'::timestamp)""",
+                {"day": calendar_date, "pending": ORDER_PENDING,
+                 "cutoff": datetime.combine(calendar_date, SETTLEMENT_TIME), "cutoff_time": SETTLEMENT_TIME},
             )
         return conn.execute(
             """UPDATE trading_calendar SET is_trading_day = %s WHERE calendar_date = %s

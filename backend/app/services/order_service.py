@@ -35,6 +35,7 @@ def place_order(
 ) -> Dict[str, Any]:
     """Create a limit order and freeze the corresponding cash or shares."""
     with conn.transaction():
+        market.lock_calendar_assignment(conn)
         t = clock.now()
         belong = market.order_belong_date(conn, t)
         # Coordinate with Admin calendar changes before locking the account.

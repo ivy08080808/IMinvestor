@@ -113,7 +113,7 @@
 | POST | `/api/admin/securities` | 新增證券 `SecurityUpsertIn` | ✅ |
 | PATCH | `/api/admin/securities/{id}` | 修改名稱／類別／狀態 `SecurityUpdateIn` | ✅ |
 | GET | `/api/admin/calendar?from=&to=` | 交易日曆 | ✅ |
-| PUT | `/api/admin/calendar` | 設定未來日期是否交易。設為休市會將待成交委託順延至下一個交易日 | ✅ |
+| PUT | `/api/admin/calendar` | 設定交易日。改為休市時順延待成交委託，恢復交易時依原送出時間調回。歷史日期有待成交委託且尚無行情時，可更正為休市 | ✅ |
 | GET | `/api/admin/users?q=` | 使用者列表 `UserSummaryOut[]` | ✅ |
 | PUT | `/api/admin/users/{id}/status` | 凍結／解凍 `{"status": "凍結"}` | ✅ |
 | GET | `/api/admin/users/{id}/portfolio` | 任一使用者庫存（共用 C 的 service） | ✅ |
