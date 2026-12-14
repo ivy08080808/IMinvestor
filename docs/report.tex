@@ -112,7 +112,7 @@ IMinvestor 是以臺灣證券交易所（TWSE）上市普通股與 ETF 每日行
 
 \item 維護交易日曆及設定交易/休市日。
 \item 凍結或解凍帳戶、查詢使用者持股及交易紀錄。
-\item 查詢全站委託數、成交量、成交率及每日結算紀錄。
+\item 查詢全站委託數、成交量、成交率，以及逾期未結算的委託。
 \end{enumerate}
 
 \subsubsection{系統級指令}
@@ -341,7 +341,7 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 
 \subsubsection{Admin 操作介面}
 
-Admin 可透過管理介面維護證券基本資料、證券類別及啟停狀態，設定交易日曆與休市日期，並執行使用者帳戶的凍結及解凍。此外，管理介面亦提供使用者持股、委託與成交紀錄、全站交易統計及每日結算紀錄等查詢功能。
+Admin 可透過管理介面維護證券基本資料、證券類別及啟停狀態，設定交易日曆與休市日期，並執行使用者帳戶的凍結及解凍。此外，管理介面亦提供使用者持股、委託與成交紀錄、全站交易統計及逾期未結算委託等查詢功能。
 
 \reportfigure{system_screenshot.png}
 {IMinvestor 系統操作畫面-以全站交易統計為例}{fig:ui}
@@ -394,7 +394,7 @@ PATCH & \id{/api/admin/securities/{security_id}} & 修改證券 \\
 GET, PUT & \id{/api/admin/calendar} & 交易日曆管理 \\
 PUT & \id{/api/admin/users/{user_id}/status} & 帳戶狀態管理 \\
 GET & \id{/api/admin/stats/securities} & 全站交易統計 \\
-GET & \id{/api/admin/settlement-runs} & 結算紀錄 \\
+GET & \id{/api/admin/overdue-orders} & 逾期未結算委託 \\
 \bottomrule
 \end{tabularx}
 \caption{本系統的主要 API}
@@ -476,8 +476,7 @@ security\_category&3&security&1,345\\
 trading\_calendar&730&daily\_price&293,785\\
 orders&10,030&holding&4,272\\
 users&--&account&--\\
-watchlist&--&trade&--\\
-settlement\_run&--&&\\\bottomrule\end{tabularx}\caption{索引實驗資料規模（-- 表示未統計）}\label{tab:counts}\end{table}
+watchlist&--&trade&--\\\bottomrule\end{tabularx}\caption{索引實驗資料規模（-- 表示未統計）}\label{tab:counts}\end{table}
 
 本次實驗的觀察期間共記錄 57 筆 MongoDB 證券搜尋與個股瀏覽事件。
 \subsection{重要功能及對應的 SQL 指令}
