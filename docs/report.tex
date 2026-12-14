@@ -158,7 +158,7 @@ IMinvestor 是以臺灣證券交易所（TWSE）上市普通股與 ETF 每日行
 \reportfigure{er_diagram.jpeg}{IMinvestor 的 ER Diagram}{fig:er}
 
 \subsection{Relational Database Schema Diagram}
-本系統包含十個關聯。USERS 的主鍵（Primary Key，PK）為 \id{user_id}。\id{role} 記錄使用者為 User 或 Admin，由於每位使用者僅具有一種角色，故直接作為單值屬性存放於 USERS。\id{password_hash} 儲存經 bcrypt 雜湊後的密碼，系統不儲存明文密碼。
+圖\ref{fig:schema} 為 IMinvestor 的 Relational Database Schema Diagram。本系統包含十個關聯。USERS 的主鍵（Primary Key，PK）為 \id{user_id}。\id{role} 記錄使用者為 User 或 Admin，由於每位使用者僅具有一種角色，故直接作為單值屬性存放於 USERS。\id{password_hash} 儲存經 bcrypt 雜湊後的密碼，系統不儲存明文密碼。
 
 ACCOUNT 由使用者與資金帳戶之間的一對一關係轉換而來。由於 Admin 不具資金帳戶，為避免將資金欄位併入 USERS 而產生 NULL，故將 ACCOUNT 獨立為一個關聯，並以 \id{user_id} 同時作為主鍵與外部鍵（Foreign Key，FK），參考 USERS 的主鍵。僅角色為 User 者可擁有資金帳戶，此跨關聯限制透過 Trigger 檢查。使用者註冊時，\id{available_cash} 設為初始資金新臺幣 1,000,000 元。
 
@@ -339,15 +339,15 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 
 \subsubsection{Admin 操作介面}
 
-Admin 可透過管理介面維護證券基本資料、證券類別及啟停狀態，設定交易日曆與休市日期，並執行使用者帳戶的凍結及解凍。此外，管理介面亦提供使用者持股、委託與成交紀錄、全站交易統計及逾期未結算委託等查詢功能。
+Admin 可透過管理介面維護證券基本資料、證券類別及啟停狀態，設定交易日曆與休市日期，並執行使用者帳戶的凍結及解凍。此外，管理介面亦提供使用者持股、委託與成交紀錄、全站交易統計及逾期未結算委託等查詢功能，圖\ref{fig:ui} 以全站交易統計頁面為例。
 
 \reportfigure{system_screenshot.png}
 {IMinvestor 系統操作畫面-以全站交易統計為例}{fig:ui}
 
 \subsection{前後端整合}
 
-本系統採用 Client--Server 架構。前端以 Vue 3 建置，後端以 Python FastAPI 提供 REST API，並依資料用途連接 Neon PostgreSQL 與 MongoDB Atlas。瀏覽器只透過 API 與後端交換資料，資料庫連線與交易邏輯由後端管理。
-\reportfigure{system.jpeg}{IMinvestor 的 系統架構}{fig:er}
+本系統採用 Client--Server 架構，如圖\ref{fig:arch} 所示。前端以 Vue 3 建置，後端以 Python FastAPI 提供 REST API，並依資料用途連接 Neon PostgreSQL 與 MongoDB Atlas。瀏覽器只透過 API 與後端交換資料，資料庫連線與交易邏輯由後端管理。
+\reportfigure{system.jpeg}{IMinvestor 的系統架構}{fig:arch}
 
 \begin{itemize}
   \item \textbf{前端：}Vue 3 頁面使用 Fetch API 傳送 HTTP 請求，並以 JSON 接收 API 回應。前端依使用者角色呈現行情、委託、庫存及管理員功能；每次操作由後端驗證身分與權限，確保資料存取符合帳戶角色。
