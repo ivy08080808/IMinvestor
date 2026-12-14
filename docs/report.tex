@@ -468,13 +468,13 @@ db.behavior_events.createIndex({security_id: 1, ts: -1})
 證券清單來自 TWSE ISIN 公開資料，日行情來自 MI\_INDEX，休市資訊來自 TWSE 公布的證券市場開休市日期表。預設平日開市、週末休市。接著依公告調整未來日期：名稱含「開始交易日」或「最後交易日」的平日設為交易日，其餘公告日期設為休市。歷史交易日則由回填程式依證交所 MI\_INDEX 是否有當天行情判定。
 
 爬蟲位於 \id{backend/crawler/}，初始化以 SQL 建立資料表、trigger、索引及種子資料；\id{scripts/backfill.py} 支援自 2026-01-01 回補行情。每日行情保存真實 OHLC 及成交股數，委託參考價採前一筆收盤價。使用者、委託與持股為平台模擬資料。
-表\ref{tab:counts} 為 2026 年 12 月 10 日 13:43（台北時間）索引實驗文件所記錄的各表筆數，其中行情及委託兩張資料表均超過一萬筆。
+表\ref{tab:counts} 為 2026 年 12 月 14 日 15:36（台北時間）各資料表的筆數，其中行情及委託兩張資料表均超過一萬筆。
 \begin{table}[H]\centering\small\begin{tabularx}{\linewidth}{@{}YrYr@{}}\toprule 表名&筆數&表名&筆數\\\midrule
-security\_category&3&security&1,345\\
-trading\_calendar&730&daily\_price&293,785\\
-orders&10,030&holding&4,272\\
-users&--&account&--\\
-watchlist&--&trade&--\\\bottomrule\end{tabularx}\caption{索引實驗資料規模（-- 表示未統計）}\label{tab:counts}\end{table}
+security\_category&3&security&1,348\\
+trading\_calendar&730&daily\_price&297,792\\
+users&2,006&account&2,005\\
+holding&4,274&watchlist&13\\
+orders&10,044&trade&5,725\\\bottomrule\end{tabularx}\caption{各資料表筆數}\label{tab:counts}\end{table}
 
 本次實驗的觀察期間共記錄 57 筆 MongoDB 證券搜尋與個股瀏覽事件。
 \subsection{重要功能及對應的 SQL 指令}
@@ -806,7 +806,7 @@ CREATE INDEX IF NOT EXISTS idx_security_name_trgm
 
 待成交委託的部分索引支援結算篩選；(user\_id, submit\_time) 支援個人委託排序；(security\_id, belong\_date) 支援個股期間統計。trade\_date 單欄索引支援全市場日期查詢，日曆部分索引支援交易日搜尋，GIN trigram 索引支援證券名稱片段查詢。
 \subsubsection{實驗方法與結果}
-2026 年 12 月 10 日使用 PostgreSQL 18.6 於獨立臨時資料庫進行索引實驗，複製取樣所需欄位、補齊帳戶外鍵，並保留主鍵與唯一約束索引。暖機後執行五次 EXPLAIN (ANALYZE, BUFFERS)，取執行時間及共用 buffer page 中位數。六項操作查詢分別切換目標索引，五項分析查詢比較全部六個次要索引建立前後的效能。A5 的測量範圍為 PostgreSQL 事件歸屬查詢。
+2026 年 12 月 10 日使用 PostgreSQL 18.6 於獨立臨時資料庫進行索引實驗（當時 daily\_price 293,785 筆、orders 10,030 筆、holding 4,272 筆），複製取樣所需欄位、補齊帳戶外鍵，並保留主鍵與唯一約束索引。暖機後執行五次 EXPLAIN (ANALYZE, BUFFERS)，取執行時間及共用 buffer page 中位數。六項操作查詢分別切換目標索引，五項分析查詢比較全部六個次要索引建立前後的效能。A5 的測量範圍為 PostgreSQL 事件歸屬查詢。
 \begin{table}[H]\centering\small\begin{tabularx}{\linewidth}{Xrrrr}\toprule 查詢&前(ms)&後(ms)&倍數&buffer page前 $\to$ 後\\\midrule
 某日待成交委託&0.493&0.007&70.43&116  $\to$  2\\
 個人最近 50 筆委託&0.540&0.216&2.50&126  $\to$  15\\
