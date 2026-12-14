@@ -304,7 +304,7 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 
 在 2NF 方面，因 partial dependency 僅可能發生於複合 candidate key，因此只需檢查 HOLDING、WATCHLIST 與 DAILY\_PRICE，其餘關聯皆滿足 2NF。HOLDING 的 \id{quantity}、\id{frozen_quantity}、\id{average_cost} 與 \id{updated_at} 皆須由 \id{user_id} 與 \id{security_id} 共同決定；DAILY\_PRICE 的價格與成交量亦須由 \id{security_id} 與 \id{trade_date} 共同決定；WATCHLIST 則不存在 non-prime attribute。因此，我們的 schema 滿足 2NF。
 
-在 3NF 方面，我們在設計時特別避免兩種 transitive dependency：第一，TRADE 僅透過 \id{order_id} 參考 ORDERS，不重複儲存使用者、證券、成交價與成交股數；第二，將交易稅率獨立存放於 SECURITY\_CATEGORY，避免 SECURITY 中出現 \id{security_id} $\rightarrow$ \id{category_id} $\rightarrow$ \id{tax_rate} 的遞移相依。此外，USERS 的 \id{user_name} 與 \id{email}、TRADE 的 \id{order_id}，以及 SECURITY\_CATEGORY 的 \id{category_name} 皆設有 UNIQUE 且為 candidate key，因此由這些屬性決定其他屬性的 FD 不違反 3NF。
+在 3NF 方面，我們在設計時特別避免兩種 transitive dependency：第一，TRADE 僅透過 \id{order_uid} 參考 ORDERS，不重複儲存使用者、證券、成交價與成交股數；第二，將交易稅率獨立存放於 SECURITY\_CATEGORY，避免 SECURITY 中出現 \id{security_id} $\rightarrow$ \id{category_id} $\rightarrow$ \id{tax_rate} 的遞移相依。此外，USERS 的 \id{user_name} 與 \id{email}、TRADE 的 \id{order_uid}，以及 SECURITY\_CATEGORY 的 \id{category_name} 皆設有 UNIQUE 且為 candidate key，因此由這些屬性決定其他屬性的 FD 不違反 3NF。
 
 然而，在交易日曆固定且委託歸屬日完全由送出時間決定的前提下，ORDERS 存在 \id{submit_time} $\rightarrow$ \id{belong_date}。由於 \id{submit_time} 並非 superkey，且 \id{belong_date} 為 non-prime attribute，因此 ORDERS 不滿足 3NF。我們仍保留 \id{belong_date}，以便每日結算直接依歸屬交易日篩選委託，避免重複推算。若交易日曆發生異動，我們也透過交易管理機制同步更新相關委託，以維護資料一致性。
 
