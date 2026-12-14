@@ -166,9 +166,9 @@ HOLDING 記錄使用者目前的持股，以 \id{user_id} 與 \id{security_id} �
 
 WATCHLIST 由使用者與證券之間多對多的「關注」關係轉換而來，以 \id{user_id} 與 \id{security_id} 為複合主鍵及外部鍵，分別參考 ACCOUNT 與 SECURITY 的主鍵。由於 \id{user_id} 參考 ACCOUNT，僅 User 可建立自選股。各證券的最新行情由 DAILY\_PRICE 即時查詢，不重複儲存。
 
-ORDERS 以 \id{order_id} 為主鍵，外部鍵包含 \id{user_id}、\id{security_id} 及 \id{belong_date}，分別參考 ACCOUNT、SECURITY 與 TRADING\_CALENDAR 的主鍵。由於 \id{user_id} 參考 ACCOUNT 而非 USERS，故不具資金帳戶的 Admin 無法建立委託。
+ORDERS 以 \id{order_uid} 為主鍵，外部鍵包含 \id{user_id}、\id{security_id} 及 \id{belong_date}，分別參考 ACCOUNT、SECURITY 與 TRADING\_CALENDAR 的主鍵。由於 \id{user_id} 參考 ACCOUNT 而非 USERS，故不具資金帳戶的 Admin 無法建立委託。
 
-TRADE 由委託與成交之間的一對一關係轉換而來，以 \id{trade_id} 為主鍵，\id{order_id} 為外部鍵並參考 ORDERS 的主鍵。由於系統不允許部分成交，每筆委託至多對應一筆成交，故將 \id{order_id} 設為 UNIQUE。成交價、成交股數分別等於委託價與委託股數，使用者及證券資訊亦可透過 \id{order_id} 取得，因此不重複儲存，以避免遞移相依。由於手續費率與各證券類別的交易稅率固定，成交金額、手續費及證券交易稅皆可由相關欄位計算，故不另外儲存。
+TRADE 由委託與成交之間的一對一關係轉換而來，以 \id{trade_uid} 為主鍵，\id{order_uid} 為外部鍵並參考 ORDERS 的主鍵。由於系統不允許部分成交，每筆委託至多對應一筆成交，故將 \id{order_uid} 設為 UNIQUE。成交價、成交股數分別等於委託價與委託股數，使用者及證券資訊亦可透過 \id{order_uid} 取得，因此不重複儲存，以避免遞移相依。由於手續費率與各證券類別的交易稅率固定，成交金額、手續費及證券交易稅皆可由相關欄位計算，故不另外儲存。
 
 SECURITY\_CATEGORY 以 \id{category_id} 為主鍵，並以 \id{tax_rate} 記錄該類別固定的證券交易稅率。SECURITY 以 \id{security_id} 為主鍵，外部鍵 \id{category_id} 參考 SECURITY\_CATEGORY 的主鍵。
 
@@ -185,7 +185,7 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 
 本系統另設兩個 PL/pgSQL trigger：account\_role\_check 於帳戶新增或 user\_id 更新時驗證使用者角色；trade\_profit\_check 於成交紀錄新增或更新時驗證買進損益為 NULL、賣出損益為非 NULL。
 \subsection{Data Dictionary}
-資料字典記錄各欄位的名稱、意義、資料型態、鍵、限制及值域。所有外部鍵的 ON UPDATE 均為 CASCADE；下表逐一列出 ON DELETE。bigserial 為自動遞增的 bigint。
+資料字典記錄各欄位的名稱、意義、資料型態、鍵、限制及值域。所有外部鍵的 ON UPDATE 均為 CASCADE；下表逐一列出 ON DELETE。bigserial 為自動遞增的 bigint；uuid 由資料庫以 gen\_random\_uuid() 產生。
 \begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
 \texttt{user\_\allowbreak id} & 使用者代號 & bigserial & PK & Not Null & \\
 \texttt{user\_\allowbreak name} & 使用者名稱 & varchar(20) &  & Not Null, Unique & \\
@@ -229,9 +229,7 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 \bottomrule\end{tabularx}
 \caption{資料表 WATCHLIST 的欄位資訊}\end{table}
 \begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
-\texttt{order\_\allowbreak id} & 委託代號 & bigserial & PK & Not Null & \\
-% 【新增】 ORDERS.order_uid
-\texttt{order\_\allowbreak uid} & 對外委託代號 & uuid &  & Not Null, Unique & \\
+\texttt{order\_\allowbreak uid} & 委託代號 & uuid & PK & Not Null & \\
 \texttt{user\_\allowbreak id} & 使用者代號 & bigint & FK: \texttt{ACCOUNT(\allowbreak user\_\allowbreak id)} & Not Null & \\
 \texttt{security\_\allowbreak id} & 證券代號 & varchar(10) & FK: \texttt{SECURITY(\allowbreak security\_\allowbreak id)} & Not Null & \\
 \texttt{side} & 買賣別 & varchar(2) &  & Not Null & 買、賣\\
@@ -251,14 +249,14 @@ WATCHLIST 儲存使用者目前的關注偏好，兩個外部鍵皆採 ON DELETE
 \bottomrule\end{tabularx}
 \caption{資料表 ORDERS 的欄位資訊}\end{table}
 \begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
-\texttt{trade\_\allowbreak id} & 成交代號 & bigserial & PK & Not Null & \\
-\texttt{order\_\allowbreak id} & 委託代號 & bigint & FK: \texttt{ORDERS(\allowbreak order\_\allowbreak id)} & Not Null, Unique & \\
+\texttt{trade\_\allowbreak uid} & 成交代號 & uuid & PK & Not Null & \\
+\texttt{order\_\allowbreak uid} & 委託代號 & uuid & FK: \texttt{ORDERS(\allowbreak order\_\allowbreak uid)} & Not Null, Unique & \\
 \texttt{realized\_\allowbreak profit} & 已實現損益 & numeric(16,4) &  & NULL allowed & \\
 \texttt{trade\_\allowbreak time} & 成交時間 & timestamp &  & Not Null & \\
 \bottomrule\end{tabularx}
 \par\smallskip\begin{tabularx}{\linewidth}{@{}Y D{.18\linewidth}D{.18\linewidth}@{}}\toprule Referential triggers & On Delete & On Update\\\midrule
 % 【異動】 原 CASCADE 改為 RESTRICT
-\texttt{order\_\allowbreak id:\allowbreak ORDERS(\allowbreak order\_\allowbreak id)} & RESTRICT & CASCADE\\
+\texttt{order\_\allowbreak uid:\allowbreak ORDERS(\allowbreak order\_\allowbreak uid)} & RESTRICT & CASCADE\\
 \bottomrule\end{tabularx}
 \caption{資料表 TRADE 的欄位資訊}\end{table}
 \begin{table}[H]\centering\dictstyle\begin{tabularx}{\linewidth}{@{}D{.19\linewidth}D{.13\linewidth}D{.14\linewidth}Y D{.12\linewidth}D{.15\linewidth}@{}}\toprule Column Name & Meaning & Data Type & Key & Constraint & Domain\\\midrule
@@ -385,7 +383,7 @@ GET & \id{/api/securities/{security_id}/history} & 歷史行情 \\
 GET, POST & \id{/api/watchlist} & 查詢、新增自選股 \\
 DELETE & \id{/api/watchlist/{security_id}} & 移除自選股 \\
 GET, POST & \id{/api/orders} & 查詢、建立委託 \\
-POST & \id{/api/orders/{order_id}/cancel} & 取消委託 \\
+POST & \id{/api/orders/{order_uid}/cancel} & 取消委託 \\
 GET & \id{/api/trades} & 成交紀錄 \\
 GET & \id{/api/account} & 資金帳戶 \\
 GET & \id{/api/portfolio} & 庫存及損益 \\
