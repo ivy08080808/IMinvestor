@@ -87,7 +87,9 @@ def update_security(conn: psycopg.Connection, security_id: str, data: Dict[str, 
 def list_calendar(conn: psycopg.Connection, date_from: date, date_to: date) -> List[Dict[str, Any]]:
     """Calendar rows in a range (``CalendarDayOut`` dicts)."""
     return conn.execute(
-        """SELECT calendar_date, is_trading_day FROM trading_calendar
+        """SELECT calendar_date,
+                  (is_trading_day AND EXTRACT(ISODOW FROM calendar_date) < 6) AS is_trading_day
+           FROM trading_calendar
            WHERE calendar_date BETWEEN %s AND %s ORDER BY calendar_date""",
         (date_from, date_to),
     ).fetchall()
@@ -95,6 +97,8 @@ def list_calendar(conn: psycopg.Connection, date_from: date, date_to: date) -> L
 
 def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_trading_day: bool) -> Dict[str, Any]:
     """Change a calendar day and reassign affected pending orders atomically."""
+    if calendar_date.weekday() >= 5 and is_trading_day:
+        raise AppError("WEEKEND_CLOSED", "週六、週日固定休市。", 400)
     with conn.transaction():
         market.lock_calendar_assignment(conn, editing=True)
         today = clock.today()
@@ -103,10 +107,10 @@ def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_tradin
             (calendar_date, ORDER_PENDING),
         ).fetchone()["pending"]
         if calendar_date <= today:
-            # Repair a past date marked open only when orders are stranded and
-            # no prices have been imported. Keep completed trading days intact.
-            if calendar_date == today or is_trading_day or not has_pending:
-                raise AppError("PAST_DATE", "歷史日期僅能將有待成交委託且未匯入行情的日期改為休市。", 400)
+            # Allow correcting an erroneous historical opening even after all
+            # affected orders have been cancelled.
+            if calendar_date == today or is_trading_day:
+                raise AppError("PAST_DATE", "歷史日期僅能更正為休市。", 400)
             claimed = conn.execute(
                 "SELECT pg_try_advisory_xact_lock(%s, %s) AS locked",
                 (jobs.SETTLEMENT_LOCK_NAMESPACE, calendar_date.toordinal()),
@@ -115,6 +119,15 @@ def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_tradin
                 raise AppError("SETTLING", "此日期正在結算，請稍後再試。", 409)
             if market.has_daily_prices(conn, calendar_date):
                 raise AppError("PAST_DATE", "已匯入行情的歷史日期不可修改。", 400)
+            historical_day = conn.execute(
+                """SELECT is_trading_day,
+                          EXISTS (SELECT 1 FROM orders JOIN trade USING (order_uid)
+                                  WHERE belong_date = %s) AS has_trades
+                   FROM trading_calendar WHERE calendar_date = %s""",
+                (calendar_date, calendar_date),
+            ).fetchone()
+            if not historical_day or not historical_day["is_trading_day"] or historical_day["has_trades"]:
+                raise AppError("PAST_DATE", "只能更正已登錄且無成交紀錄的歷史交易日。", 400)
 
         # Insert missing days before locking so concurrent creators use the
         # same row lock as edits, even when the date was initially absent.
@@ -145,11 +158,13 @@ def upsert_calendar_day(conn: psycopg.Connection, calendar_date: date, is_tradin
                      AND belong_date = (
                          SELECT MIN(calendar_date) FROM trading_calendar
                          WHERE calendar_date > %(day)s AND is_trading_day
+                           AND EXTRACT(ISODOW FROM calendar_date) < 6
                      )
                      AND submit_time < %(cutoff)s
                      AND submit_time >= COALESCE((
                          SELECT MAX(calendar_date) + %(cutoff_time)s::time
                          FROM trading_calendar WHERE calendar_date < %(day)s AND is_trading_day
+                           AND EXTRACT(ISODOW FROM calendar_date) < 6
                      ), '-infinity'::timestamp)""",
                 {"day": calendar_date, "pending": ORDER_PENDING,
                  "cutoff": datetime.combine(calendar_date, SETTLEMENT_TIME), "cutoff_time": SETTLEMENT_TIME},

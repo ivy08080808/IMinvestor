@@ -68,7 +68,8 @@ def _due_days(conn: psycopg.Connection, now: datetime) -> List[date]:
     rows = conn.execute(
         """
         SELECT c.calendar_date AS d FROM trading_calendar c
-        WHERE c.is_trading_day AND c.calendar_date BETWEEN
+        WHERE c.is_trading_day AND EXTRACT(ISODOW FROM c.calendar_date) < 6
+          AND c.calendar_date BETWEEN
               (SELECT MIN(trade_date) FROM daily_price) AND %(last_due)s
           AND NOT EXISTS (SELECT 1 FROM daily_price p WHERE p.trade_date = c.calendar_date)
         UNION
@@ -101,7 +102,9 @@ def catch_up() -> None:
                        FROM trading_calendar closed
                        JOIN trading_calendar open
                          ON open.calendar_date > closed.calendar_date AND open.is_trading_day
-                       WHERE NOT closed.is_trading_day AND closed.calendar_date <= %(today)s
+                         AND EXTRACT(ISODOW FROM open.calendar_date) < 6
+                       WHERE (NOT closed.is_trading_day OR EXTRACT(ISODOW FROM closed.calendar_date) >= 6)
+                         AND closed.calendar_date <= %(today)s
                          AND EXISTS (SELECT 1 FROM orders
                                      WHERE belong_date = closed.calendar_date AND status = %(pending)s)
                        GROUP BY closed.calendar_date

@@ -131,15 +131,15 @@ def test_overdue_sell_orders_on_closed_day_settle_on_next_trading_day(
     hold(tdb, 20)
     monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 4, 22))
     sells = [place(tdb, SIDE_SELL), place(tdb, SIDE_SELL)]
-    assert all(order["belong_date"] == sunday for order in sells)
+    assert all(order["belong_date"] == monday for order in sells)
+    # Reproduce legacy assignments created before weekends were fixed.
+    tdb.execute("UPDATE orders SET belong_date = %s", (sunday,))
     admin_service.upsert_calendar_day(tdb, tuesday, True)
 
     monkeypatch.setattr(clock, "now", lambda: at(tuesday, 9))
     future_order = place(tdb)
     if already_closed:
         tdb.execute("UPDATE trading_calendar SET is_trading_day = false WHERE calendar_date = %s", (sunday,))
-    else:
-        admin_service.upsert_calendar_day(tdb, sunday, False)
 
     jobs.catch_up()
     orders = {row["order_uid"]: row for row in order_service.list_orders(tdb, 1)}

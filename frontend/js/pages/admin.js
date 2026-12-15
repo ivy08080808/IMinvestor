@@ -90,7 +90,8 @@ export const AdminCalendarPage = {
       finally { saving.value = false; }
     }
     const weekday = date => calendarWeekday.format(new Date(date));
-    return { from, to, list, confirmation, pendingChange, saving, askToChange, confirmChange, error, weekday };
+    const isWeekend = date => [0, 6].includes(new Date(date).getUTCDay());
+    return { from, to, list, confirmation, pendingChange, saving, askToChange, confirmChange, error, weekday, isWeekend };
   },
   template: `
     <div><h1>交易日曆</h1>
@@ -114,7 +115,8 @@ export const AdminCalendarPage = {
         <table><thead><tr><th>日期</th><th>交易日</th><th></th></tr></thead>
           <tbody><tr v-for="d in rows" :key="d.calendar_date">
             <td>{{ d.calendar_date }}（{{ weekday(d.calendar_date) }}）</td><td>{{ d.is_trading_day ? '是' : '休市' }}</td>
-            <td><button class="link" :disabled="saving || list.loading.value" @click="askToChange(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
+            <td><span v-if="isWeekend(d.calendar_date)" class="muted">固定休市</span>
+              <button v-else class="link" :disabled="saving || list.loading.value" @click="askToChange(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
       </TableScroll>
     </div>`,
 };

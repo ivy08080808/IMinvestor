@@ -134,6 +134,27 @@ def test_admin_security_creation_edits_and_search(tdb):
     rejected("NOT_FOUND", admin_service.update_security, tdb, "missing", {"category_id": 2})
 
 
+def test_weekend_cannot_be_opened_by_admin(tdb):
+    sunday = date(2031, 1, 5)
+    tdb.execute("UPDATE trading_calendar SET is_trading_day = true WHERE calendar_date = %s", (sunday,))
+    rejected("WEEKEND_CLOSED", admin_service.upsert_calendar_day, tdb, sunday, True)
+    assert admin_service.list_calendar(tdb, sunday, sunday) == [
+        {"calendar_date": sunday, "is_trading_day": False},
+    ]
+
+
+def test_admin_corrects_past_non_trading_day_after_orders_cancelled(tdb, monkeypatch):
+    order = place(tdb)
+    cancelled = order_service.cancel_order(tdb, 1, order["order_uid"])
+    monkeypatch.setattr(clock, "now", lambda: datetime(2031, 1, 6, 10))
+
+    assert admin_service.upsert_calendar_day(tdb, FRI, False) == {
+        "calendar_date": FRI, "is_trading_day": False,
+    }
+    assert order_service.list_orders(tdb, 1) == [cancelled]
+    rejected("PAST_DATE", admin_service.upsert_calendar_day, tdb, date(2031, 1, 2), False)
+
+
 def test_reopening_calendar_day_restores_only_eligible_pending_orders(tdb, monkeypatch):
     next_day = date(2031, 1, 7)
     admin_service.upsert_calendar_day(tdb, next_day, True)
