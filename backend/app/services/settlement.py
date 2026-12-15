@@ -46,7 +46,7 @@ def settle_day(conn: psycopg.Connection, d: date) -> SettleResult:
             try:
                 # At this point the failed fill has rolled back completely.
                 with conn.transaction():
-                    result = _expire_if_pending(conn, order_uid)
+                    result = _expire_if_pending(conn, order_uid, d)
             except Exception:
                 log.exception("Could not expire order %s", order_uid)
                 result = "skipped"
@@ -55,14 +55,16 @@ def settle_day(conn: psycopg.Connection, d: date) -> SettleResult:
     return SettleResult(filled=filled, expired=expired)
 
 
-def _lock_pending(conn: psycopg.Connection, order_uid: UUID) -> Optional[Dict[str, Any]]:
+def _lock_pending(conn: psycopg.Connection, order_uid: UUID, d: date) -> Optional[Dict[str, Any]]:
     """Read the current order state after acquiring its row lock."""
     order = conn.execute(
-        """SELECT order_uid, user_id, security_id, side, price, quantity, status
+        """SELECT order_uid, user_id, security_id, side, price, quantity, status, belong_date
            FROM orders WHERE order_uid = %s FOR UPDATE""",
         (order_uid,),
     ).fetchone()
-    return order if order is not None and order["status"] == ORDER_PENDING else None
+    if order is not None and order["status"] == ORDER_PENDING and order["belong_date"] == d:
+        return order
+    return None
 
 
 def _expire(conn: psycopg.Connection, order: Dict[str, Any], reason: OrderExpiryReason) -> str:
@@ -75,15 +77,15 @@ def _expire(conn: psycopg.Connection, order: Dict[str, Any], reason: OrderExpiry
     return "expired"
 
 
-def _expire_if_pending(conn: psycopg.Connection, order_uid: UUID) -> str:
+def _expire_if_pending(conn: psycopg.Connection, order_uid: UUID, d: date) -> str:
     """Recheck pending status after a failed settlement transaction."""
-    order = _lock_pending(conn, order_uid)
+    order = _lock_pending(conn, order_uid, d)
     return "skipped" if order is None else _expire(conn, order, OrderExpiryReason.SETTLEMENT_ERROR)
 
 
 def _settle_one(conn: psycopg.Connection, order_uid: UUID, d: date) -> str:
     """Lock order, account, then holding as needed and settle atomically."""
-    order = _lock_pending(conn, order_uid)
+    order = _lock_pending(conn, order_uid, d)
     if order is None:
         return "skipped"
     uid, sid = order["user_id"], order["security_id"]

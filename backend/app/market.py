@@ -62,25 +62,35 @@ PHASE_LABELS: Dict[str, str] = {
 # ---------------------------------------------------------------------------
 # Calendar queries
 # ---------------------------------------------------------------------------
+def lock_calendar_assignment(conn: psycopg.Connection, *, editing: bool = False) -> None:
+    """Serialize calendar changes with the date calculation and insertion of orders."""
+    if editing:
+        conn.execute("SELECT pg_advisory_xact_lock(2, 0)")
+    else:
+        conn.execute("SELECT pg_advisory_xact_lock_shared(2, 0)")
+
+
 def is_trading_day(conn: psycopg.Connection, d: date) -> bool:
     """Return whether ``d`` is a trading day.
 
     If the calendar has no row for ``d`` we fall back to "weekday = trading
     day" and log a warning; Admin should register the calendar in advance.
     """
+    if d.weekday() >= 5:
+        return False
     row = conn.execute(
         "SELECT is_trading_day FROM trading_calendar WHERE calendar_date = %s", (d,)
     ).fetchone()
     if row is None:
         log.warning("trading_calendar has no row for %s; assuming weekday rule", d)
-        return d.weekday() < 5
+        return True
     return bool(row["is_trading_day"])
 
 
 def next_trading_day(conn: psycopg.Connection, d: date, *, lock: bool = False) -> date:
     """Return the first trading day strictly after d, optionally holding a share lock."""
     query = """SELECT calendar_date FROM trading_calendar
-               WHERE calendar_date > %s AND is_trading_day
+               WHERE calendar_date > %s AND is_trading_day AND EXTRACT(ISODOW FROM calendar_date) < 6
                ORDER BY calendar_date LIMIT 1"""
     if lock:
         query += " FOR SHARE"
@@ -100,7 +110,8 @@ def latest_due_trade_date(conn: psycopg.Connection, t: datetime) -> Optional[dat
     if t.time() >= SETTLEMENT_TIME and is_trading_day(conn, today):
         return today
     row = conn.execute(
-        "SELECT MAX(calendar_date) AS d FROM trading_calendar WHERE is_trading_day AND calendar_date < %s",
+        """SELECT MAX(calendar_date) AS d FROM trading_calendar
+           WHERE is_trading_day AND EXTRACT(ISODOW FROM calendar_date) < 6 AND calendar_date < %s""",
         (today,),
     ).fetchone()
     return row["d"]
@@ -199,10 +210,6 @@ def order_belong_date(conn: psycopg.Connection, t: datetime) -> date:
     phase = phase_at(conn, t)
     if phase == SETTLING:
         raise AppError("SETTLING", "請待今日行情匯入及結算完成後再下單。", status_code=409)
-    if phase != SETTLED:
-        previous = latest_due_trade_date(conn, t)
-        if previous is not None and not settlement_finished(conn, previous):
-            raise AppError("SETTLING", f"{previous} 的行情或結算尚未完成，暫停下單。", status_code=409)
     if phase in (PRE_OPEN, OPEN, CLOSED):
         return t.date()
     return next_trading_day(conn, t.date())

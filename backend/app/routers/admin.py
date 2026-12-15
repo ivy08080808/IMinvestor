@@ -59,9 +59,9 @@ def update_security(security_id: str, body: SecurityUpdateIn,
 def list_calendar(date_from: Optional[date] = Query(None, alias="from"),
                   date_to: Optional[date] = Query(None, alias="to"),
                   conn: psycopg.Connection = Depends(get_conn)) -> list:
-    """Calendar rows; defaults to today .. +60 days."""
+    """Calendar rows; defaults to seven days including today."""
     start = date_from or clock.today()
-    end = date_to or (start + timedelta(days=60))
+    end = date_to or (start + timedelta(days=6))
     return admin_service.list_calendar(conn, start, end)
 
 

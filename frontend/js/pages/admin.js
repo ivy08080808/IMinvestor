@@ -55,38 +55,68 @@ export const AdminSecuritiesPage = {
     </div>`,
 };
 
+const taipeiCalendarDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Taipei' });
+const calendarWeekday = new Intl.DateTimeFormat('zh-TW', { timeZone: 'UTC', weekday: 'long' });
+
 export const AdminCalendarPage = {
   components: { ErrorBox },
   setup() {
-    const from = ref(isoDate(new Date()));
-    const to = ref(isoDate(new Date(Date.now() + 60 * 864e5)));
+    const now = Date.now();
+    const from = ref(taipeiCalendarDate.format(now));
+    const to = ref(taipeiCalendarDate.format(now + 6 * 864e5));
     const list = useLoader(async (start = from.value, end = to.value) => {
       const rows = await api.admin.calendar(start, end);
       return { start, end, rows: [...rows].reverse() };
     });
     const error = ref(null);
-    async function toggle(day) {
+    const confirmation = ref(null);
+    const pendingChange = ref(null);
+    const saving = ref(false);
+    function askToChange(day) {
+      pendingChange.value = { calendar_date: day.calendar_date, is_trading_day: !day.is_trading_day };
+      confirmation.value.showModal();
+    }
+    async function confirmChange() {
+      if (saving.value || !confirmation.value.open || !pendingChange.value) return;
+      const change = pendingChange.value;
+      const { start, end } = list.data.value;
+      saving.value = true;
+      confirmation.value.close();
       error.value = null;
       try {
-        await api.admin.setCalendarDay({ calendar_date: day.calendar_date, is_trading_day: !day.is_trading_day });
-        const { start, end } = list.data.value;
-        list.reload(start, end);
+        await api.admin.setCalendarDay(change);
+        await list.reload(start, end);
       } catch (e) { error.value = e; }
+      finally { saving.value = false; }
     }
-    return { from, to, list, toggle, error };
+    const weekday = date => calendarWeekday.format(new Date(date));
+    const isWeekend = date => [0, 6].includes(new Date(date).getUTCDay());
+    return { from, to, list, confirmation, pendingChange, saving, askToChange, confirmChange, error, weekday, isWeekend };
   },
   template: `
     <div><h1>交易日曆</h1>
-      <p class="muted">設為休市後，待成交委託會順延到下一個交易日。</p>
+      <p class="muted">設為休市時，待成交委託會順延。恢復交易時，系統會依原送出時間調回符合條件的待成交委託。</p>
       <form class="form-row" @submit.prevent="list.reload()">
         <label>從 <input type="date" v-model="from"></label><label>到 <input type="date" v-model="to"></label><button>查詢</button></form>
       <ErrorBox :error="list.error.value" /><ErrorBox :error="error" />
+      <dialog ref="confirmation" class="calendar-confirmation" aria-labelledby="calendar-confirmation-title"
+        aria-describedby="calendar-confirmation-detail" @close="pendingChange = null">
+        <h2 id="calendar-confirmation-title">確認變更交易日曆狀態？</h2>
+        <p id="calendar-confirmation-detail" v-if="pendingChange">
+          {{ pendingChange.calendar_date }} 將設為{{ pendingChange.is_trading_day ? '交易日' : '休市' }}。
+        </p>
+        <form method="dialog" class="calendar-confirmation-actions">
+          <button class="link" autofocus>取消</button>
+          <button type="button" @click="confirmChange">確認</button>
+        </form>
+      </dialog>
       <TableScroll v-if="list.data.value" label="交易日曆表" :rows="list.data.value.rows"
         :reset-key="list.data.value.start + '/' + list.data.value.end" v-slot="{ rows }">
         <table><thead><tr><th>日期</th><th>交易日</th><th></th></tr></thead>
           <tbody><tr v-for="d in rows" :key="d.calendar_date">
-            <td>{{ d.calendar_date }}</td><td>{{ d.is_trading_day ? '是' : '休市' }}</td>
-            <td><button class="link" @click="toggle(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
+            <td>{{ d.calendar_date }}（{{ weekday(d.calendar_date) }}）</td><td>{{ d.is_trading_day ? '是' : '休市' }}</td>
+            <td><span v-if="isWeekend(d.calendar_date)" class="muted">固定休市</span>
+              <button v-else class="link" :disabled="saving || list.loading.value" @click="askToChange(d)">{{ d.is_trading_day ? '設為休市' : '設為交易日' }}</button></td></tr></tbody></table>
       </TableScroll>
     </div>`,
 };

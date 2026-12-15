@@ -9,7 +9,7 @@ from typing import List
 import psycopg
 
 from app import clock, market
-from app.constants import ORDER_PENDING
+from app.constants import ORDER_PENDING, SETTLEMENT_TIME
 from app.db import connection
 from app.services import settlement
 from crawler import prices
@@ -44,6 +44,14 @@ def run_for_date(d: date) -> None:
         if not locked:
             return
         try:
+            if not market.is_trading_day(conn, d):
+                pending = conn.execute(
+                    "SELECT 1 FROM orders WHERE belong_date = %s AND status = %s LIMIT 1",
+                    (d, ORDER_PENDING),
+                ).fetchone()
+                if pending:
+                    raise RuntimeError(f"{d}：待成交委託仍歸屬休市日，請確認後續交易日已登錄。")
+                return
             _import_and_settle(conn, d)
         finally:
             try:
@@ -56,24 +64,26 @@ def run_for_date(d: date) -> None:
 def _due_days(conn: psycopg.Connection, now: datetime) -> List[date]:
     """Find due orders and gaps since the earliest day with market data."""
     last_due = market.latest_due_trade_date(conn, now)
-    if last_due is None:
-        return []
 
     rows = conn.execute(
         """
         SELECT c.calendar_date AS d FROM trading_calendar c
-        WHERE c.is_trading_day AND c.calendar_date BETWEEN
+        WHERE c.is_trading_day AND EXTRACT(ISODOW FROM c.calendar_date) < 6
+          AND c.calendar_date BETWEEN
               (SELECT MIN(trade_date) FROM daily_price) AND %(last_due)s
           AND NOT EXISTS (SELECT 1 FROM daily_price p WHERE p.trade_date = c.calendar_date)
         UNION
         SELECT %(last_due)s::date AS d
-        WHERE NOT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(last_due)s)
+        WHERE %(last_due)s::date IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM daily_price WHERE trade_date = %(last_due)s)
         UNION
         SELECT belong_date AS d FROM orders
-        WHERE belong_date <= %(last_due)s AND status = %(pending)s
+        WHERE status = %(pending)s
+          AND (belong_date < %(today)s OR (belong_date = %(today)s AND %(past_cutoff)s))
         ORDER BY d
         """,
-        {"last_due": last_due, "pending": ORDER_PENDING},
+        {"last_due": last_due, "pending": ORDER_PENDING, "today": now.date(),
+         "past_cutoff": now.time() >= SETTLEMENT_TIME},
     ).fetchall()
     return [row["d"] for row in rows]
 
@@ -81,7 +91,30 @@ def _due_days(conn: psycopg.Connection, now: datetime) -> List[date]:
 def catch_up() -> None:
     """Try every due date, then mark the scheduled job failed if any date needs retrying."""
     with connection() as conn:
-        days = _due_days(conn, clock.now())
+        with conn.transaction():
+            market.lock_calendar_assignment(conn, editing=True)
+            now = clock.now()
+            # Recover orders already assigned to closed dates, including older
+            # records. Leave them pending if no next trading date is registered.
+            conn.execute(
+                """WITH destinations AS (
+                       SELECT closed.calendar_date, MIN(open.calendar_date) AS next_day
+                       FROM trading_calendar closed
+                       JOIN trading_calendar open
+                         ON open.calendar_date > closed.calendar_date AND open.is_trading_day
+                         AND EXTRACT(ISODOW FROM open.calendar_date) < 6
+                       WHERE (NOT closed.is_trading_day OR EXTRACT(ISODOW FROM closed.calendar_date) >= 6)
+                         AND closed.calendar_date <= %(today)s
+                         AND EXISTS (SELECT 1 FROM orders
+                                     WHERE belong_date = closed.calendar_date AND status = %(pending)s)
+                       GROUP BY closed.calendar_date
+                   )
+                   UPDATE orders o SET belong_date = d.next_day
+                   FROM destinations d
+                   WHERE o.belong_date = d.calendar_date AND o.status = %(pending)s""",
+                {"today": now.date(), "pending": ORDER_PENDING},
+            )
+            days = _due_days(conn, now)
     failed = []
     for d in days:
         try:
